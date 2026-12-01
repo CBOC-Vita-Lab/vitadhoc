@@ -511,7 +511,8 @@ bool Handoff::census_line(uint64_t now_us, char *buf, size_t n)
 	 * entirely in full mode (in half mode every second refresh repeats by design). */
 	uint32_t rep = 0;
 	if (!m.w_half_seen && !m.half && !m.force_drop && m.enabled) {
-		const uint32_t due = (uint32_t) (win / m.cfg.refresh_us);
+		const uint32_t period_us = m.cfg.frame_us > m.cfg.refresh_us ? m.cfg.frame_us : m.cfg.refresh_us;
+		const uint32_t due = (uint32_t) (win / period_us);
 		rep = due > m.w_shown ? due - m.w_shown : 0;
 	}
 	m.repeated_total += rep;

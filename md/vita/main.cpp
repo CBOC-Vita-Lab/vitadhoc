@@ -81,6 +81,8 @@ unsigned int _newlib_heap_size_user = 56 * 1024 * 1024;     /* 40 MB before rewi
 
 static mdp::MdPlayer *g_pl;
 static mdp::PicturePipe g_pipe;      /* frame hand-over to the drawing thread (pipe.h); idle unless started */
+static std::atomic<int> g_hd_pure_busy(0);
+static std::atomic<int> g_hd_quiesce_req(0);
 /* The wide view (md/frontend/wide.h): after a drawn frame the emulating thread hands the frame to the analysis (frame(): on the VDP worker
  * thread when it runs, so the emulating thread does not pay for it), compose() runs on the drawing thread (or inline when the hand-over is
  * off) and waits for the analysis if it has not finished. The Meta of a picture in flight is in g_meta[slot_of(f)] (owned exclusively by its
@@ -150,14 +152,20 @@ static pk::Cores *g_cores;
 static pk::Plan g_core_plan;
 static int g_wd_audio = -1;     /* watchdog slot of md_audio when it runs on core 3 */
 static int g_wd_audio_slot = -1;
+static int g_wd_draw = -1;      /* watchdog slot of md_draw when it runs on core 3 */
+static int g_wd_draw_slot = -1;
+static std::atomic<bool> g_aport_submitted(false);
 
 static int audio_thread(SceSize, void *)
 {
-	static int16_t out[apace::Pacer::GRAIN_LEGACY * 2];
+	static int16_t out[2][apace::Pacer::GRAIN_LEGACY * 2] __attribute__((aligned(64)));
+	int cur = 0;
 	uint64_t prev = 0;
 	while (!g_quit) {
-		g_pace.render(out);
-		sceAudioOutOutput(g_aport, out);
+		g_pace.render(out[cur]);
+		g_aport_submitted.store(true, std::memory_order_release);
+		sceAudioOutOutput(g_aport, out[cur]);
+		cur ^= 1;
 		if (g_wd_audio >= 0) g_cores->watchdog().beat(g_wd_audio);
 		const uint64_t t = sceKernelGetProcessTimeWide();
 		if (prev) {
@@ -230,10 +238,10 @@ static void core4_start(const char *path)
 static SceUID g_wthread = -1, g_hd_thread = -1, g_help_thread[3] = { -1, -1, -1 };
 static SceUID g_disc_thread = -1;            /* the Sega CD read-ahead helper (md/core/cd_hw/cdio.c), while a disc is open */
 static int g_draw_core = 1;
-/* A helper on core 0 (below the emulating thread's priority) only claims chunks while the emulating thread is between frames: a chunk it
- * claimed and was then preempted in would hold the drawing thread up for the rest of the emulated frame. */
+/* Helpers on user cores (0, 1, 2, below the emulating/VDP/FM/audio threads) only claim chunks while the emulating thread is between
+ * frames: a chunk claimed and then preempted mid-frame would hold the drawing thread up for the rest of the emulated frame. */
 static std::atomic<int> g_emu_busy(0);
-static std::atomic<int> g_help_on_core0[3];
+static std::atomic<int> g_help_defer_emu[3];
 static std::atomic<int> g_help_deferred[3];
 
 static void core4_repin(const char *why)
@@ -252,7 +260,7 @@ static void core4_repin(const char *why)
 		const pk::Slot *h = g_core_plan.find(pk::R_UPSCALE, i);
 		if (h && g_help_thread[i] >= 0) {
 			sceKernelChangeThreadCpuAffinityMask(g_help_thread[i], h->mask);
-			g_help_on_core0[i].store(h->mask == (unsigned) SCE_KERNEL_CPU_MASK_USER_0 ? 1 : 0, std::memory_order_relaxed);
+			g_help_defer_emu[i].store(!h->on_core3 ? 1 : 0, std::memory_order_relaxed);
 		}
 	}
 	if (w && g_disc_thread >= 0) sceKernelChangeThreadCpuAffinityMask(g_disc_thread, w->on_core3 ? (unsigned) SCE_KERNEL_CPU_MASK_USER_2 : w->mask);       /* the disc helper stays on core 2 (never core 0 under main, never system core 3) */
@@ -265,7 +273,23 @@ static void core4_repin(const char *why)
 			g_cores->watchdog().set_busy(g_wd_audio, true);
 			g_cores->watchdog().watch(g_wd_audio, true);
 		}
-	} else g_wd_audio = -1;
+	} else {
+		if (g_wd_audio >= 0) g_cores->watchdog().watch(g_wd_audio, false);
+		g_wd_audio = -1;
+	}
+	if (d && d->on_core3 && g_hd_thread >= 0) {
+		if (g_wd_draw < 0) {
+			if (g_wd_draw_slot < 0) g_wd_draw_slot = g_cores->watchdog().add("md_draw");
+			g_wd_draw = g_wd_draw_slot;
+		}
+		if (g_wd_draw >= 0) {
+			g_cores->watchdog().set_busy(g_wd_draw, false);
+			g_cores->watchdog().watch(g_wd_draw, true);
+		}
+	} else {
+		if (g_wd_draw >= 0) g_cores->watchdog().watch(g_wd_draw, false);
+		g_wd_draw = -1;
+	}
 	char c[220];
 	g_cores->census_line(c, sizeof c);
 	logf_("%s (audio rc=%08x, writer rc=%08x)\n%s\n", why, rc, rc2, c);
@@ -521,7 +545,7 @@ static int help_thread(SceSize, void *argp)
 		sceKernelWaitSema(g_help_sema[idx], 1, NULL);
 		for (;;) {
 			if (g_help_stop) return sceKernelExitThread(0);
-			const bool low = g_help_on_core0[idx].load(std::memory_order_relaxed) != 0;
+			const bool low = g_help_defer_emu[idx].load(std::memory_order_relaxed) != 0;
 			if (low && g_emu_busy.load(std::memory_order_seq_cst)) {
 				/* main is mid-frame (e.g. sleeping on a VDP/FM join): defer so we don't lose the wakeup token */
 				g_help_deferred[idx].store(1, std::memory_order_seq_cst);
@@ -548,7 +572,7 @@ static void help_start(int n_wanted)
 		if (!s) break;
 		char nm[16];
 		snprintf(nm, sizeof nm, "md_scale%d", i);
-		g_help_on_core0[i].store(s->mask == (unsigned) SCE_KERNEL_CPU_MASK_USER_0 ? 1 : 0, std::memory_order_relaxed);
+		g_help_defer_emu[i].store(!s->on_core3 ? 1 : 0, std::memory_order_relaxed);
 		g_help_deferred[i].store(0, std::memory_order_relaxed);
 		g_help_sema[i] = sceKernelCreateSema(nm, 0, 0, 1 << 16, NULL);
 		if (g_help_sema[i] < 0) break;
@@ -1072,7 +1096,15 @@ struct VitaPlatform : mdp::Platform {
 	/* the newest picture, straight from ScaleCache::prev() when scaled (g_src copy is skipped under scaling) or from g_src otherwise */
 	bool current_frame(pk::Frame *f)
 	{
-		if (g_pipe.running()) g_pipe.box().flush(300000);
+		if (g_pipe.running()) {
+			g_hd_quiesce_req.store(1, std::memory_order_seq_cst);
+			const bool ok = g_pipe.box().flush(300000);
+			for (int w = 0; w < 600 && g_hd_pure_busy.load(std::memory_order_acquire); w++)
+				sceKernelDelayThread(500);
+			const bool pure_busy = g_hd_pure_busy.load(std::memory_order_acquire) != 0;
+			g_hd_quiesce_req.store(0, std::memory_order_release);
+			if (!ok || pure_busy) return false;
+		}
 		if (!g_have_picture) return false;
 		if (g_sc_f > 0 && g_scache.prev() && g_scache.prev_width() == g_src_w && g_scache.prev_height() == g_src_h) {
 			*f = pk::Frame(g_scache.prev() + g_src_margin, g_src_w - 2 * g_src_margin, g_src_h, g_src_w * 2);
@@ -1269,8 +1301,10 @@ static void meta_copy(mdw::Meta *dst, const mdw::Meta &src)
 static int hd_draw_thread(SceSize, void *)
 {
 	for (;;) {
+		if (g_wd_draw >= 0) g_cores->watchdog().set_busy(g_wd_draw, false);
 		pk::HandoffFrame *f = g_pipe.box().take();
 		if (!f) break;
+		if (g_wd_draw >= 0) g_cores->watchdog().set_busy(g_wd_draw, true);
 		const uint64_t t0 = sceKernelGetProcessTimeWide();
 		Pic s;
 		s.p = (const uint16_t *) (f->data + f->offset); s.w = f->w; s.h = f->h; s.pitch = f->pitch; s.serial = (unsigned) (f->user & 0x0FFFFFFF); s.margin = 0; s.mix = (f->user & USER_MIX) != 0;
@@ -1300,22 +1334,53 @@ static int hd_draw_thread(SceSize, void *)
 			if (swap_out) *swap_out = sceKernelGetProcessTimeWide() - s0;
 			g_hd_drawn++;
 		};
-		if (drew) finish_pic(tries <= 1 ? &swap_us : NULL); else g_hd_failed++;
+		if (drew) { finish_pic(tries <= 1 ? &swap_us : NULL); if (g_wd_draw >= 0) g_cores->watchdog().beat(g_wd_draw); } else g_hd_failed++;
 		const uint64_t raw_dt = sceKernelGetProcessTimeWide() - t0;       /* exclude normal VSync swap wait; keep GPU-full retry waits */
 		const uint64_t dt = raw_dt > swap_us ? raw_dt - swap_us : 0;
 		g_hd_draw_us += (unsigned) dt;
 		g_hd_cum_us += (unsigned) dt;
 		g_hd_cum_n += 1;
-		if (drew && s.mix && g_mix_valid) {
-			/* Smooth 50 Hz: this picture was the early frame's, shown mixed for one refresh; the next refresh shows it alone */
-				Pic pure; pic_info pgi;
-				if (pal_pure_pic(&pure, &pgi) && video_upload(ps, (int) f->seq, pure, pgi)) {
-					bool d2 = false;
-					for (int tries = 0; tries < 4 && !d2; tries++) { sceDisplayWaitVblankStart(); d2 = frame_draw(ps, 1, (int) f->seq); }
-					if (d2) finish_pic(NULL);
-				}
+		const uint32_t fseq = f->seq;
+		bool do_pure = drew && s.mix && g_mix_valid;
+		if (do_pure && g_hd_quiesce_req.load(std::memory_order_acquire)) do_pure = false;
+		if (do_pure) {
+			g_hd_pure_busy.store(1, std::memory_order_seq_cst);
+			if (g_hd_quiesce_req.load(std::memory_order_seq_cst)) {
+				do_pure = false;
+				g_hd_pure_busy.store(0, std::memory_order_release);
+			}
 		}
 		g_pipe.box().release(f, (uint32_t) (dt > 0xFFFFFFFFull ? 0xFFFFFFFFu : dt));
+		if (do_pure) {
+			/* Smooth 50 Hz: this picture was the early frame's, shown mixed for one refresh; the next refresh shows it alone */
+			if (!g_hd_quiesce_req.load(std::memory_order_acquire)) {
+				Pic pure; pic_info pgi;
+				const int v0 = sceDisplayGetVcount();
+				const uint64_t u0 = sceKernelGetProcessTimeWide();
+				const bool uploaded = pal_pure_pic(&pure, &pgi) && video_upload(ps, (int) fseq, pure, pgi);
+				const uint64_t u_dt = sceKernelGetProcessTimeWide() - u0;
+				if (uploaded) {
+					if (sceDisplayGetVcount() == v0) sceDisplayWaitVblankStart();
+					if (!g_hd_quiesce_req.load(std::memory_order_acquire)) {
+						const uint64_t p0 = sceKernelGetProcessTimeWide();
+						uint64_t pswap = 0;
+						bool d2 = false;
+						int ptries = 0;
+						for (; ptries < 4 && !d2; ptries++) {
+							if (ptries) sceDisplayWaitVblankStart();
+							d2 = frame_draw(ps, 1, (int) fseq);
+						}
+						if (d2) { finish_pic(ptries <= 1 ? &pswap : NULL); if (g_wd_draw >= 0) g_cores->watchdog().beat(g_wd_draw); } else g_hd_failed++;
+						const uint64_t praw = sceKernelGetProcessTimeWide() - p0;
+						const uint64_t pdt = u_dt + (praw > pswap ? praw - pswap : 0);
+						g_hd_draw_us += (unsigned) pdt;
+						g_hd_cum_us += (unsigned) pdt;
+						g_hd_cum_n += 1;
+					}
+				}
+			}
+			g_hd_pure_busy.store(0, std::memory_order_release);
+		}
 	}
 	return sceKernelExitThread(0);
 }
@@ -1343,17 +1408,33 @@ static void hd_start(const char *tini, double frame_hz)
 	const unsigned mask = s ? s->mask : (unsigned) SCE_KERNEL_CPU_MASK_USER_1;
 	const int prio = prio_ok(ini_int(tini, "draw_prio", 0), 0) ? prio_ok(ini_int(tini, "draw_prio", 0), 0) : (s ? s->prio : 0x60);
 	g_draw_core = (s && s->on_core3) ? 3 : (mask == SCE_KERNEL_CPU_MASK_USER_0 ? 0 : mask == SCE_KERNEL_CPU_MASK_USER_2 ? 2 : 1);
+	if (g_draw_core == 3 && g_cores) {
+		if (g_wd_draw_slot < 0) g_wd_draw_slot = g_cores->watchdog().add("md_draw");
+		g_wd_draw = g_wd_draw_slot;
+		if (g_wd_draw >= 0) {
+			g_cores->watchdog().set_busy(g_wd_draw, false);
+			g_cores->watchdog().watch(g_wd_draw, true);
+		}
+	}
 	g_hd_thread = sceKernelCreateThread("md_draw", hd_draw_thread, prio, 0x20000, 0, mask, NULL);
 	if (g_hd_thread >= 0 && sceKernelStartThread(g_hd_thread, 0, NULL) < 0) { sceKernelDeleteThread(g_hd_thread); g_hd_thread = -1; }
 	g_hd_ok = g_hd_thread >= 0;
-	if (!g_hd_ok) g_pipe.stop();
+	if (!g_hd_ok) {
+		if (g_wd_draw >= 0) { g_cores->watchdog().watch(g_wd_draw, false); g_wd_draw = -1; }
+		g_pipe.stop();
+	}
 	logf_("handoff: %s, draw thread on core %d priority 0x%x, depth 2 (adaptive 2/1)\n", g_hd_ok ? "on" : "NOT started (thread)", g_draw_core, prio);
 }
 
 static bool hd_quiesce(void)
 {
 	if (!g_hd_ok) return true;
-	const bool ok = g_pipe.box().flush(1000000);
+	g_hd_quiesce_req.store(1, std::memory_order_seq_cst);
+	bool ok = g_pipe.box().flush(1000000);
+	for (int w = 0; w < 600 && g_hd_pure_busy.load(std::memory_order_acquire); w++)
+		sceKernelDelayThread(500);
+	if (g_hd_pure_busy.load(std::memory_order_acquire)) ok = false;
+	g_hd_quiesce_req.store(0, std::memory_order_release);
 	if (!ok) logf_("handoff: the drawing thread did not go idle in 1 s\n");
 	return ok;
 }
@@ -1369,6 +1450,7 @@ static void hd_stop(void)
 {
 	if (!g_hd_ok) return;
 	hd_quiesce();
+	if (g_wd_draw >= 0) { g_cores->watchdog().watch(g_wd_draw, false); g_wd_draw = -1; }
 	g_pipe.stop();
 	sceKernelWaitThreadEnd(g_hd_thread, NULL, NULL);
 	sceKernelDeleteThread(g_hd_thread);
@@ -1486,7 +1568,7 @@ static unsigned arm_mhz_measured(void)
 	for (int k = 0; k < 3; k++) {
 		unsigned i = n;
 		const uint64_t t0 = sceKernelGetProcessTimeWide();
-		__asm__ volatile("1: subs %0, %0, #1\n\tbne 1b" : "+r"(i) : : "cc");
+		__asm__ volatile(".balign 8\n1: subs %0, %0, #1\n\tbne 1b" : "+r"(i) : : "cc");
 		const uint64_t dt = sceKernelGetProcessTimeWide() - t0;
 		if (dt && dt < best) best = dt;
 	}
@@ -1771,12 +1853,14 @@ int main(int argc, char **argv)
 	g_pl->look_start(scePowerGetArmClockFrequency());   /* the look governor: the best look first, the game's memory of what it needed */
 
 	double frame_hz = md_host_fps();
-	const double vita_hz = 59.94;
+	float disp_hz = 0;
+	sceDisplayGetRefreshRate(&disp_hz);
+	const double vita_hz = (disp_hz >= 55.0f && disp_hz <= 65.0f) ? (double) disp_hz : 59.94;
 	bool pal = frame_hz < 55.0;
 	pk::PalSmooth pal_pace;
 	bool pal_pure_pending = false;      /* Smooth 50 Hz: the early frame was shown mixed; the refresh after it shows the picture alone */
 	if (pal) { pal_pace.set(frame_hz, vita_hz); logf_("PAL: %.3f Hz, %s\n", frame_hz, g_pl->pal_fast() ? "Fast 60 Hz chosen: one frame per refresh" : g_pl->pal_smooth() ? "Smooth 50 Hz: 5 of 6 refreshes emulate a frame, the sixth's frame comes one refresh early and is mixed with the one before" : "True 50 Hz: 5 of 6 refreshes emulate a frame"); }
-	hd_start(tini, frame_hz);
+	hd_start(tini, (pal && !g_pl->pal_fast()) ? frame_hz : vita_hz);
 
 	/* log state */
 	uint64_t sec_start = sceKernelGetProcessTimeWide();
@@ -1785,7 +1869,7 @@ int main(int argc, char **argv)
 	uint64_t last_frame_us = 0;
 	unsigned drawn = 0, skipped = 0, pic_fresh = 0, not_rendered = 0;
 	unsigned last_vc = sceDisplayGetVcount();
-	apace::SpeedMeter speed_meter(8);
+	apace::SpeedMeter speed_meter(4);
 	bool speed_was_busy = false;
 	bool stats_pending = false;
 	uint32_t ur_seen = 0;
@@ -1831,7 +1915,7 @@ int main(int argc, char **argv)
 		const uint64_t emu_us0 = emu_us;       /* the refresh's emulation time is the difference at its end (Unlimited fast forward's budget) */
 		if (prev_loop0 && loop0 - prev_loop0 > stall_max_us) stall_max_us = loop0 - prev_loop0;
 		prev_loop0 = loop0;
-		if (g_wd_audio >= 0) {
+		if (g_wd_audio >= 0 || g_wd_draw >= 0) {
 			g_cores->watchdog().ref_beat();
 			if (g_cores->poll_watchdog(loop0)) core4_fallback();
 		}
@@ -2028,9 +2112,9 @@ int main(int argc, char **argv)
 				frame_hz = md_host_fps();
 				pal = frame_hz < 55.0;
 				if (pal) pal_pace.set(frame_hz, vita_hz);
-				if (g_hd_ok) g_pipe.set_frame_us((uint32_t) (1e6 / frame_hz + 0.5));
 				logf_("timing: %.4f Hz, %s\n", frame_hz, pal ? (g_pl->pal_fast() ? "PAL, Fast 60 Hz" : "PAL, true 50 Hz (5 of 6 refreshes)") : "60 Hz class");
 			}
+			if (g_hd_ok) g_pipe.set_frame_us((uint32_t) (1e6 / ((pal && !g_pl->pal_fast()) ? frame_hz : vita_hz) + 0.5));
 			last_vc = sceDisplayGetVcount();
 			speed_meter.reset();
 			prev_loop0 = 0;
@@ -2134,7 +2218,7 @@ int main(int argc, char **argv)
 					speed_meter.reset();
 					speed_was_busy = false;
 				} else {
-					const double sp = speed_meter.update(frames_run, dt, frame_hz);
+					const double sp = speed_meter.update(frames_run, dt, frame_hz, 2);
 					if (sp >= 0) g_pace.report_speed(sp);
 				}
 				s_w16 = w16; s_w20 = w20; s_w25 = w25; s_stall = stall_max_us / 1000.0; s_work = work_max_us / 1000.0;
@@ -2148,22 +2232,22 @@ int main(int argc, char **argv)
 			const unsigned hd_us = hd_cu - hd_look_us0, hd_n = hd_cn - hd_look_n0;
 			hd_look_us0 = hd_cu; hd_look_n0 = hd_cn;
 			{
-				/* the look governor's second (costs as fractions of a 60 Hz refresh: emulation per emulated frame,
-				 * drawing and filter per drawn picture) */
-				const double budget = 16683.0;
+				/* the look governor's second (costs as fractions of the active budget: 20 ms at 50 Hz PAL, 16.68 ms at 60 Hz;
+				 * with Smooth 50 Hz, the drawing thread renders 60 pictures/s while emu runs at 50 Hz) */
+				const bool pal_50 = pal && !g_pl->pal_fast();
+				const bool pal_smooth = pal_50 && g_pl->pal_smooth() && !g_link && !half;
+				const double emu_budget = pal_50 ? 20000.0 : 16683.0;
+				const double draw_budget = (pal_50 && !pal_smooth) ? 20000.0 : 16683.0;
 				pk::LookSecond ls;
 				ls.refreshes = vblanks;
-				ls.emu = frames_run ? (float) (emu_us / (double) frames_run / budget) : 0.f;
+				ls.emu = frames_run ? (float) (emu_us / (double) frames_run / emu_budget) : 0.f;
 				const unsigned pic_n = hd ? hd_n : drawn;
 				const double pic_draw_us = pic_n ? (hd ? (double) hd_us : (double) (draw_us + fetch_us + finish_us)) / (double) pic_n : 0.0;
 				const unsigned sc_denom = sc_pics > pic_n ? sc_pics : pic_n;
 				const double filter_us = sc_denom ? (double) sc_us / (double) sc_denom : 0.0;
-				ls.filter = (float) (filter_us / budget);
-				ls.draw = (float) ((pic_draw_us > filter_us ? pic_draw_us - filter_us : 0.0) / budget);
-				const unsigned planned = pal_planned;
+				ls.filter = (float) (filter_us / draw_budget);
+				ls.draw = (float) ((pic_draw_us > filter_us ? pic_draw_us - filter_us : 0.0) / draw_budget);
 				pal_planned = 0;
-				/* a PAL game runs 5 frames in 6 refreshes: its cost per refresh is 49.7 / 59.94 of the cost per frame */
-				if (pal && !g_pl->pal_fast()) ls.emu *= (float) (frame_hz / vita_hz);
 				unsigned hd_to = 0;
 				if (hd) {
 					const unsigned cur_to = g_pipe.box().census().gate_timeouts;
@@ -2177,7 +2261,7 @@ int main(int argc, char **argv)
 				 * stall the emulating thread directly. */
 				const unsigned hd_late = hd_repeated + hd_to;
 				const unsigned raw_late = hd ? (hd_late > missed_refr ? hd_late : missed_refr) : missed_refr;
-				const unsigned late = raw_late > planned ? raw_late - planned : 0;
+				const unsigned late = raw_late;
 				ls.missed = (int) late;
 				ls.parallel = hd;
 				ls.pace_half = g_pl->pace_mode() == pk::PACE_HALF;
@@ -2276,7 +2360,10 @@ int main(int argc, char **argv)
 	g_pl->finish(why);
 	writer_stop();
 	if (g_athread >= 0) sceKernelWaitThreadEnd(g_athread, NULL, NULL);
-	if (g_aport >= 0) sceAudioOutReleasePort(g_aport);
+	if (g_aport >= 0) {
+		if (g_aport_submitted.load(std::memory_order_acquire)) sceAudioOutOutput(g_aport, NULL);
+		sceAudioOutReleasePort(g_aport);
+	}
 	md_host_shutdown();
 	if (why == pk::EXIT_NORMAL) {
 		/* "Exit": close VitAdhoc, as the app's own Exit does */

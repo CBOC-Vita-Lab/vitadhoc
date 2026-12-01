@@ -202,8 +202,13 @@ _##symbol:
 @ Clobbers r2, which every store handler is free to use (it held the handler
 @ address the call site loaded).  Leaves the flags alone.
 
+#define REG_IO_CYC        (61 * 4)
 #define REG_LINK_CYC      (62 * 4)
 #define REG_PAL_UPDATED   (63 * 4)
+
+#define io_cyc_snapshot()                                                    ;\
+  mvn r2, reg_cycles                      /* remaining cycles              */;\
+  str r2, [reg_base, #REG_IO_CYC]         /* reg[REG_IO_CYC]               */
 
 #ifdef GBA_LINK
 #define link_io_snapshot()                                                   ;\
@@ -672,11 +677,11 @@ return_to_main:
 .thumb_func                                                                ;\
 ext_store_iwram_u##store_type:                                             ;\
   mask_addr_##store_type(15)              /* Mask to mirror memory (+align)*/;\
+  add.w r2, reg_base, #IWRAM_OFF          /* r2 = iwram smc base           */;\
+  load_op r2, [r0, r2]                    /* r2 = SMC sentinel             */;\
+  cbnz r2, 1f                             /* if non-zero, perform smc write*/;\
   add.w r2, reg_base, #(IWRAM_OFF+0x8000) /* r2 = iwram base               */;\
   str_op r1, [r0, r2]                     /* store data                    */;\
-  sub.w r2, r2, #0x8000                   /* r2 = iwram smc base           */;\
-  load_op r1, [r0, r2]                    /* r1 = SMC sentinel             */;\
-  cbnz r1, 1f                             /* if non-zero, perform smc write*/;\
   bx lr                                   /* return to ARM (lr[0]==0)      */;\
 1:                                                                         ;\
   save_flags()                            /* save live flags before ARM    */;\
@@ -687,15 +692,15 @@ ext_store_iwram_u##store_type:                                             ;\
 .thumb_func                                                                ;\
 ext_store_ewram_u##store_type:                                             ;\
   mask_addr_##store_type(18)              /* Mask to mirror memory (+align)*/;\
+  add.w r2, reg_base, #(EWRAM_OFF+0x40000)/* r2 = ewram smc base           */;\
+  load_op r2, [r0, r2]                    /* r2 = SMC sentinel             */;\
+  cbnz r2, 2f                             /* if non-zero, perform smc write*/;\
   add.w r2, reg_base, #EWRAM_OFF          /* r2 = ewram base               */;\
   str_op r1, [r0, r2]                     /* store data                    */;\
-  add.w r2, r2, #0x40000                  /* r2 = ewram smc base           */;\
-  load_op r1, [r0, r2]                    /* r1 = SMC sentinel             */;\
-  cbnz r1, 2f                             /* if non-zero, perform smc write*/;\
   bx lr                                   /* return to ARM (lr[0]==0)      */;\
 2:                                                                         ;\
   save_flags()                            /* save live flags before ARM    */;\
-  adr r2, 3f                                                               ;\
+  adr r2, 4f                                                               ;\
   bx r2                                                                    ;\
 .arm                                                                       ;\
 .syntax divided                                                            ;\
@@ -705,27 +710,59 @@ ext_store_ewram_u##store_type:                                             ;\
 ext_store_iwram_u##store_type:                                             ;\
   save_flags()                                                             ;\
   mask_addr_##store_type(15)              /* Mask to mirror memory (+align)*/;\
+  add r2, reg_base, #IWRAM_OFF            /* r2 = iwram smc base           */;\
+  load_op r2, [r0, r2]                    /* r2 = SMC sentinel             */;\
+  cmp r2, #0                              /* Check value, should be zero   */;\
+  bne 3f                                  /* if so perform smc write       */;\
   add r2, reg_base, #(IWRAM_OFF+0x8000)   /* r2 = iwram base               */;\
   str_op r1, [r0, r2]                     /* store data                    */;\
-  sub r2, r2, #0x8000                     /* r2 = iwram smc base           */;\
-  load_op r1, [r0, r2]                    /* r1 = SMC sentinel             */;\
-  cmp r1, #0                              /* Check value, should be zero   */;\
-  bne 3f                                  /* if so perform smc write       */;\
   restore_flags()                                                          ;\
   bx lr                                   /* return                        */;\
                                                                            ;\
 ext_store_ewram_u##store_type:                                             ;\
   save_flags()                                                             ;\
   mask_addr_##store_type(18)              /* Mask to mirror memory (+align)*/;\
+  add r2, reg_base, #(EWRAM_OFF+0x40000)  /* r2 = ewram smc base           */;\
+  load_op r2, [r0, r2]                    /* r2 = SMC sentinel             */;\
+  cmp r2, #0                              /* Check value, should be zero   */;\
+  bne 4f                                  /* if so perform smc write       */;\
   add r2, reg_base, #EWRAM_OFF            /* r2 = ewram base               */;\
   str_op r1, [r0, r2]                     /* store data                    */;\
-  add r2, r2, #0x40000                    /* r2 = ewram smc base           */;\
-  load_op r1, [r0, r2]                    /* r1 = SMC sentinel             */;\
-  cmp r1, #0                              /* Check value, should be zero   */;\
-  bne 3f                                  /* if so perform smc write       */;\
   restore_flags()                                                          ;\
   bx lr                                   /* return                        */
 #endif
+
+#define execute_store_vram_stub(store_type, str_op16)                        ;\
+ext_store_vram_u##store_type:                                                ;\
+  mask_addr_bus16_##store_type(17)        /* Mask to mirror memory (+align)*/;\
+  dup##store_type(r1)                     /* Duplicate byte if necessary   */;\
+  and r2, r0, #0x10000                    /* Mirror >= 96KB (0x18000..     */;\
+  bic r0, r0, r2, lsr #1                  /*   0x1FFFF -> 0x10000..0x17FFF)*/;\
+  add r2, reg_base, #VRAM_OFF             /* r2 = vram base                */;\
+  str_op16 r1, [r0, r2]                   /* store data                    */;\
+  mark_vram_page()                        /* vram_clean[page] = 0          */;\
+  bx lr                                   /* return                        */
+
+ext_store_vram_u8:
+  save_flags()                            @ save guest NZCV into reg_flags
+  mask_addr_bus16_8(17)                   @ r0 = address & 0x1FFFE
+  dup8(r1)                                @ r1 = (val8 << 8) | val8
+  and r2, r0, #0x10000                    @ mirror >= 96KB (0x18000..0x1FFFF
+  bic r0, r0, r2, lsr #1                  @   -> 0x10000..0x17FFF)
+  add r2, reg_base, #IOREG_OFF            @ r2 = io_registers
+  ldrh r2, [r2]                           @ r2 = REG_DISPCNT
+  and r2, r2, #7                          @ r2 = BG mode (0..7)
+  cmp r2, #3                              @ bitmap modes 3..5?
+  movlo r2, #0x10000                      @ modes 0..2: OBJ VRAM starts at 0x10000
+  movhs r2, #0x14000                      @ modes 3..5: OBJ VRAM starts at 0x14000
+  cmp r0, r2                              @ offset >= OBJ VRAM start?
+  bhs 7f                                  @ yes -> ignore 8-bit OBJ VRAM write
+  add r2, reg_base, #VRAM_OFF             @ r2 = vram base
+  strh r1, [r0, r2]                       @ store data
+  mark_vram_page()                        @ vram_clean[page] = 0
+7:
+  restore_flags()                         @ restore guest NZCV from reg_flags
+  bx lr                                   @ return
 
 #define execute_store_builder(store_type, str_op, str_op16, load_op)         ;\
                                                                              ;\
@@ -739,6 +776,7 @@ ext_store_u##store_type:                                                     ;\
                                                                              ;\
 ext_io_store_u##store_type:                                                  ;\
   save_flags()                                                               ;\
+  io_cyc_snapshot()                       /* live cycle stamp for timers   */;\
   link_io_snapshot()                      /* GBA_LINK: when it was written */;\
   call_lookup_mem_pc_to_reg_pc()          /* REG_PC = guest PC for lr      */;\
                                                                              ;\
@@ -751,16 +789,6 @@ ext_io_store_u##store_type:                                                  ;\
                                                                              ;\
 execute_store_ram_stubs(store_type, str_op, load_op)                         ;\
                                                                              ;\
-ext_store_vram_u##store_type:                                                ;\
-  mask_addr_bus16_##store_type(17)        /* Mask to mirror memory (+align)*/;\
-  dup##store_type(r1)                     /* Duplicate byte if necessary   */;\
-  and r2, r0, #0x10000                    /* Mirror >= 96KB (0x18000..     */;\
-  bic r0, r0, r2, lsr #1                  /*   0x1FFFF -> 0x10000..0x17FFF)*/;\
-  add r2, reg_base, #VRAM_OFF             /* r2 = vram base                */;\
-  str_op16 r1, [r0, r2]                   /* store data                    */;\
-  mark_vram_page()                        /* vram_clean[page] = 0          */;\
-  bx lr                                   /* return                        */;\
-                                                                             ;\
 ext_store_oam_ram_u##store_type:                                             ;\
   mask_addr_bus16_##store_type(10)        /* Mask to mirror memory (+align)*/;\
   dup##store_type(r1)                     /* Duplicate byte if necessary   */;\
@@ -769,18 +797,38 @@ ext_store_oam_ram_u##store_type:                                             ;\
   str r2, [reg_base, #OAM_UPDATED]        /* write non zero to signal      */;\
   bx lr                                   /* return                        */;\
                                                                              ;\
-3: /* Flush RAM cache and "resume" execution via re-compile */               ;\
-  mov r0, lr                                                                 ;\
-  call_c_function(arm_lookup_mem_pc)      /* r0 = guest PC (before flush)  */;\
-  str r0, [reg_base, #REG_PC]             /* write out PC                  */;\
-  call_c_function(flush_translation_cache_ram_smc)                           ;\
-  b resume_pc                             /* continue execution            */;\
+3: /* IWRAM SMC: capture old aligned word, complete store, flush RAM cache */;\
+  stmdb sp!, { r3, r4 }                   /* save r3, r4 (8-byte aligned)  */;\
+  add r2, reg_base, #(IWRAM_OFF+0x8000)   /* r2 = iwram data base          */;\
+  bic r3, r0, #3                          /* r3 = aligned word offset      */;\
+  ldr r3, [r3, r2]                        /* r3 = old_op before store      */;\
+  str_op r1, [r0, r2]                     /* complete actual store         */;\
+  mov r1, r3                              /* arg1 = old_op                 */;\
+  ldmia sp!, { r3, r4 }                   /* restore r3, r4                */;\
+  orr r0, r0, #0x03000000                 /* arg0 = guest write address    */;\
+  b 5f                                                                       ;\
+4: /* EWRAM SMC: capture old aligned word, complete store, flush RAM cache */;\
+  stmdb sp!, { r3, r4 }                   /* save r3, r4 (8-byte aligned)  */;\
+  add r2, reg_base, #EWRAM_OFF            /* r2 = ewram data base          */;\
+  bic r3, r0, #3                          /* r3 = aligned word offset      */;\
+  ldr r3, [r3, r2]                        /* r3 = old_op before store      */;\
+  str_op r1, [r0, r2]                     /* complete actual store         */;\
+  mov r1, r3                              /* arg1 = old_op                 */;\
+  ldmia sp!, { r3, r4 }                   /* restore r3, r4                */;\
+  orr r0, r0, #0x02000000                 /* arg0 = guest write address    */;\
+5:                                                                           ;\
+  call_lookup_mem_pc_to_reg_pc()          /* REG_PC = next_pc; keeps r0,r1 */;\
+  call_c_function(smc_write_flush)        /* r0 = 1 if pipeline-prefetched */;\
+  cmp r0, #0                                                                 ;\
+  beq resume_pc                           /* normal SMC: re-translate      */;\
+  restore_flags()                         /* execute prefetched insn(s)    */;\
+  bx lr                                                                      ;\
 
 @ for ignored areas, just return
 ext_store_ignore:
   bx lr                                   @ return
 
-#define store_lookup_table(store_type)                                       ;\
+#define store_lookup_table(store_type, oam_fn)                               ;\
   .word ext_store_ignore                  /*   -1: ignore, for > 0x0F      */;\
   .word ext_store_ignore                  /* 0x00: BIOS, ignore            */;\
   .word ext_store_ignore                  /* 0x01: ignore                  */;\
@@ -789,7 +837,7 @@ ext_store_ignore:
   .word ext_io_store_u##store_type        /* 0x04: I/O regs                */;\
   .word ext_store_palette_u##store_type   /* 0x05: palette RAM             */;\
   .word ext_store_vram_u##store_type      /* 0x06: vram                    */;\
-  .word ext_store_oam_ram_u##store_type   /* 0x07: oam ram                 */;\
+  .word oam_fn                            /* 0x07: oam ram                 */;\
   .word ext_store_u##store_type           /* 0x08: gamepak: ignore         */;\
   .word ext_store_ignore                  /* 0x09: gamepak: ignore         */;\
   .word ext_store_ignore                  /* 0x0A: gamepak: ignore         */;\
@@ -802,6 +850,8 @@ ext_store_ignore:
 execute_store_builder(8,  strb, strh, ldrb)
 execute_store_builder(16, strh, strh, ldrh)
 execute_store_builder(32, str,  str,  ldr )
+execute_store_vram_stub(16, strh)
+execute_store_vram_stub(32, str)
 
 @ Palette writes are special since they are converted on the fly for speed
 
@@ -861,6 +911,7 @@ ext_store_palette_u32:
 @ cable's cycle stamp too.  (ext_store_u32_safe itself only ever sees the
 @ cartridge regions 8, D and E; it shares the body.)
 ext_io_store_u32_safe:
+  io_cyc_snapshot()
   link_io_snapshot()
 ext_store_u32_safe:
   save_flags()
@@ -1032,10 +1083,12 @@ lookup_pc:
 ld_bios_##load_type:                      /* BIOS area, need to verify PC  */;\
   save_flags()                                                               ;\
   call_lookup_mem_pc_to_r1()              /* r1 = guest PC                 */;\
-  movs r2, r1, lsr #15                    /* r2 = High addr bits from PC   */;\
+  movs r2, r1, lsr #14                    /* r2 = High addr bits from PC   */;\
   bne 10f                                 /* Jump to slow handler          */;\
+  movs r2, r0, lsr #14                    /* BIOS is only 16 KiB           */;\
+  bne 10f                                 /* >= 16 KiB -> open bus         */;\
   ldr r2, [reg_base, #RDMAP_OFF]          /* r2 = read_mem[0]              */;\
-  exec_ld_op_##load_type(15)              /* Clear upper bits (15 LSB)     */;\
+  exec_ld_op_##load_type(14)              /* Clear upper bits (14 LSB)     */;\
   restore_flags()                                                            ;\
   bx lr
 
@@ -1094,6 +1147,12 @@ ld_ioram_##load_type:                     /* I/O RAM area                  */;\
   blo 7f                                                                     ;\
   cmp r1, #0x100                                                             ;\
   blo 9f                                  /* slow path, flags saved        */;\
+  cmp r1, #0x110                                                             ;\
+  bhs 8f                                                                     ;\
+  tst r1, #2                                                                 ;\
+  beq 9f                                  /* TM0D..TM3D live timer read    */;\
+  b 7f                                                                       ;\
+8:                                                                           ;\
   cmp r1, #0x400                                                             ;\
   bhs 9f                                                                     ;\
 7:                                                                           ;\
@@ -1128,6 +1187,7 @@ ld_rdmap_##load_type:                                                        ;\
 ld_slow_##load_type:                                                         ;\
   save_flags()                                                               ;\
 9:                                                                           ;\
+  io_cyc_snapshot()                       /* live cycle stamp for timers   */;\
   call_lookup_mem_pc_to_r1()              /* r1 = guest PC                 */;\
 10:                                                                          ;\
   str r1, [reg_base, #REG_PC]             /* update PC                     */;\
@@ -1167,10 +1227,10 @@ execute_load_builder(u32, 2, read_memory32 )
 .align 4
 
 defsymbl(st_handler_functions)
-  store_lookup_table(8)
-  store_lookup_table(16)
-  store_lookup_table(32)
-  store_lookup_table(32_safe)
+  store_lookup_table(8,  ext_store_ignore)
+  store_lookup_table(16, ext_store_oam_ram_u16)
+  store_lookup_table(32, ext_store_oam_ram_u32)
+  store_lookup_table(32_safe, ext_store_oam_ram_u32_safe)
 defsymbl(ld_handler_functions)
   load_table_gen(u8,  rdmap)
   load_table_gen(s8,  rdmap)

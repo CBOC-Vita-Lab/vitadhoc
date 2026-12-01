@@ -313,19 +313,18 @@ static Place place4(CoreProfile p, Role r, int idx, const Request &req)
 	Place o = place3(p, r, idx);
 	if (p == CP_MD) {
 		switch (r) {
-		case R_AUDIO_OUT: case R_WRITER: o.mask = CORE_SYS; return o;
+		case R_WRITER: o.mask = CORE_SYS; return o;
 		/* When the VDP thread is active on core 1, move the drawing thread to core 3 so VDP owns core 1 exclusively;
 		 * helper 1 then uses core 1's gaps instead of crowding core 3 behind drawing. */
 		case R_DRAW: if (req.has[R_RENDER]) o.mask = CORE_SYS; return o;
 		case R_UPSCALE: o.mask = idx == 0 ? CORE_U2 : idx == 1 ? (req.has[R_RENDER] ? CORE_U1 : CORE_SYS) : CORE_U0; return o;
-		case R_EMU_MAIN: case R_NET_IO: case R_RENDER: case R_APU: return o;
+		case R_EMU_MAIN: case R_AUDIO_OUT: case R_NET_IO: case R_RENDER: case R_APU: return o;
 		default: break;
 		}
 	}
 	if (p != CP_APP) {
 		const bool cores_taken = req.has[R_RENDER] || req.has[R_APU];
 		switch (r) {
-		case R_AUDIO_OUT: o.mask = CORE_SYS; break;
 		case R_DRAW: o.mask = CORE_SYS; break;
 		case R_WRITER: o.mask = CORE_SYS; break;
 		case R_WIDE_COMPOSE: o.mask = cores_taken ? CORE_SYS : CORE_U1; break;

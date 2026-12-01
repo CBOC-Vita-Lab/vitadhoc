@@ -5,6 +5,7 @@
  */
 #include "audio_pace.h"
 
+#include <algorithm>
 #include <math.h>
 #include <string.h>
 
@@ -290,9 +291,11 @@ void Pacer::render_new(int16_t *out)
 	double tgt = target_ms_ * inframes_per_ms;
 
 	if (!primed_) {
-		/* not playing: priming waits for 75% of the cushion (~52 ms) so startup hitches do not immediately underrun */
+		/* not playing: priming waits for 70% of the cushion (at least 38 ms, capped at 80 ms / 85% of target) */
 		const double fill = (double) (w - r);
-		if (fill >= tgt * 0.75) {
+		double prime_ms = std::max(38.0, std::min(target_ms_ * 0.70, 80.0));
+		if (prime_ms > target_ms_ * 0.85) prime_ms = target_ms_ * 0.85;
+		if (fill >= prime_ms * inframes_per_ms) {
 			primed_ = true;
 			fadein_left_ = FADE;
 			ema_ = fill;
@@ -326,14 +329,15 @@ void Pacer::render_new(int16_t *out)
 			trims_total_++; win_.trims++;
 		}
 		double sp = speed_.load(std::memory_order_relaxed);
-		if (!slow_ && sp < kSlowEnter) { slow_ = true; fast_ = false; }
-		else if (slow_ && sp > kSlowLeave) slow_ = false;
+		if (!slow_ && sp < kSlowEnter && ema_ <= tgt * 1.10) { slow_ = true; fast_ = false; }
+		else if (slow_ && (sp > kSlowLeave || ema_ > tgt * 1.35)) slow_ = false;
 		if (!fast_ && sp > kFastEnter) { fast_ = true; slow_ = false; }
 		else if (fast_ && sp < kFastLeave) fast_ = false;
 		const double want_base = slow_ ? (sp > kSlowFloor ? sp : kSlowFloor)
 		                       : fast_ ? (sp < kFastCeil ? sp : kFastCeil)
 		                       : 1.0;
-		base_ += (want_base - base_) * 0.12;
+		const double base_gain = (!slow_ && base_ < 1.0) ? 0.25 : 0.12;
+		base_ += (want_base - base_) * base_gain;
 		const double err = (ema_ - tgt) / tgt;     /* >0: too full, consume faster */
 		const double p = clampd(err * cfg_.kp_ppm, -kPclamp, kPclamp);
 		integ_ppm_ = clampd(integ_ppm_ + err * cfg_.ki_ppm_per_grain, -kIclamp, kIclamp);

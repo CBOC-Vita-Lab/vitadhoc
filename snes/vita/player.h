@@ -349,8 +349,8 @@ private:
 	/* Speed page: fast forward 0 = 2x 1 = 3x, with sound, hold or toggle; rewind on, its length (0 = 30 s, 1 = 60 s) and memory (MB) */
 	bool qsync_ = false;       /* Image quality / Video filter rows to be brought in line after the menu's own change */
 	int ff_speed_ = 0, ff_sound_ = 1, ff_toggle_ = 0, rewind_on_ = 1, rewind_len_ = 1, rewind_mb_ = 12;
-	/* Quick response: 0 Off, 1 Auto (default), 2 On (player.ini quick_response) */
-	int quick_ = 1;
+	/* Quick response: 0 Off (default), 1 Auto, 2 On (player.ini quick_response) */
+	int quick_ = 0;
 	pk::AheadGovernor ahead_;
 	bool ahead_ran_ = false, ahead_hold_ = false, ahead_auto_hold_ = false;
 	uint64_t ahead_st0_[3] = { 0, 0, 0 };       /* frames run ahead, ns saving, ns going back at the last census */

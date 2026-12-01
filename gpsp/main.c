@@ -819,6 +819,18 @@ static unsigned update_timers(irq_type *irq_raised, unsigned completed_cycles)
       {
          timer[i].count -= completed_cycles;
          /* io_registers accessors range: REG_TM0D, REG_TM1D, REG_TM2D, REG_TM3D */
+         if (timer[i].count > 0)
+         {
+            u32 max_p = timer[i].active_period;
+            u32 cur;
+            u32 ticks_left;
+            if (!max_p)
+               max_p = 0x10000u << timer[i].prescale;
+            cur = ((u32)timer[i].count > max_p) ? max_p : (u32)timer[i].count;
+            ticks_left = (cur + ((1u << timer[i].prescale) - 1u)) >> timer[i].prescale;
+            write_ioreg(REG_TMXD(i), (u32)(-(s32)ticks_left));
+            continue;
+         }
          write_ioreg(REG_TMXD(i), -(timer[i].count >> timer[i].prescale));
       }
 
@@ -860,11 +872,48 @@ static unsigned update_timers(irq_type *irq_raised, unsigned completed_cycles)
          }
       }
 
-      timer[i].count += (timer[i].reload << timer[i].prescale);
+      {
+         u32 reload_cycles = timer[i].reload << timer[i].prescale;
+         timer[i].count += reload_cycles;
+         timer[i].active_period = reload_cycles;
+      }
 #ifdef TIMER_LAZY
       } while (timer_lazy && timer[i].count <= 0 &&
                timer[i].status == TIMER_PRESCALE);
 #endif
+      if (timer[i].count <= 0)
+      {
+         if (timer[i].status == TIMER_PRESCALE)
+         {
+            u32 period = timer[i].reload << timer[i].prescale;
+            u32 extra;
+            if (!period)
+               period = 0x10000;
+            extra = ((u32)(-timer[i].count) / period) + 1;
+            timer[i].count += (s32)(extra * period);
+            timer[i].active_period = period;
+            if ((i != 3) && (timer[i + 1].status == TIMER_CASCADE))
+            {
+               timer[i + 1].count -= (s32)extra;
+               write_ioreg(REG_TMXD(i + 1), (u32)(-timer[i + 1].count));
+            }
+         }
+         else if (timer[i].status == TIMER_CASCADE)
+         {
+            u32 period = timer[i].reload;
+            u32 extra;
+            if (!period)
+               period = 0x10000;
+            extra = ((u32)(-timer[i].count) / period) + 1;
+            timer[i].count += (s32)(extra * period);
+            timer[i].active_period = period;
+            if ((i != 3) && (timer[i + 1].status == TIMER_CASCADE))
+            {
+               timer[i + 1].count -= (s32)extra;
+               write_ioreg(REG_TMXD(i + 1), (u32)(-timer[i + 1].count));
+            }
+         }
+      }
       /* A timer that has just overflowed reads its RELOAD value, not 0x0000
        * (GBAdhoc 4.5.0 TIMER_RELOAD_FIX).  The register was refreshed above
        * with the count BEFORE the reload, i.e. 0 at the exact overflow, and
@@ -874,9 +923,25 @@ static unsigned update_timers(irq_type *irq_raised, unsigned completed_cycles)
        * computes its sample count from TM1 (reload 0xFEE0) as
        * len + pos - 0x10000: pos = 0 gave a ~4 GB memset that wiped IWRAM and
        * hung the game at its language screen. */
-      write_ioreg(REG_TMXD(i), timer[i].status == TIMER_CASCADE ?
-                  (u32)(-timer[i].count) :
-                  (u32)(-(timer[i].count >> timer[i].prescale)));
+      if (timer[i].status == TIMER_CASCADE)
+      {
+         write_ioreg(REG_TMXD(i), (u32)(-timer[i].count));
+      }
+      else if (timer[i].count > 0)
+      {
+         u32 max_p = timer[i].active_period;
+         u32 cur;
+         u32 ticks_left;
+         if (!max_p)
+            max_p = 0x10000u << timer[i].prescale;
+         cur = ((u32)timer[i].count > max_p) ? max_p : (u32)timer[i].count;
+         ticks_left = (cur + ((1u << timer[i].prescale) - 1u)) >> timer[i].prescale;
+         write_ioreg(REG_TMXD(i), (u32)(-(s32)ticks_left));
+      }
+      else
+      {
+         write_ioreg(REG_TMXD(i), (u32)(-(timer[i].count >> timer[i].prescale)));
+      }
    }
    return ret;
 }
@@ -890,12 +955,15 @@ void init_main(void)
     timer[i].prescale = 0;
     timer[i].irq = 0;
     timer[i].reload = timer[i].count = 0x10000;
+    timer[i].active_period = 0x10000u;
     timer[i].direct_sound_channels = TIMER_DS_CHANNEL_NONE;
     timer[i].frequency_step = 0;
   }
 
   timer[0].direct_sound_channels = TIMER_DS_CHANNEL_BOTH;
   timer[1].direct_sound_channels = TIMER_DS_CHANNEL_NONE;
+
+  reg[REG_IO_CYC] = 0xFFFFFFFFu;
 
   frame_counter = 0;
   cpu_ticks = 0;
@@ -1058,6 +1126,7 @@ u32 function_cc update_gba(int remaining_cycles)
   }
 #endif
 
+  reg[REG_IO_CYC] = 0xFFFFFFFFu;
   remaining_cycles = MAX(remaining_cycles, -64);
 
   do
@@ -1065,7 +1134,8 @@ u32 function_cc update_gba(int remaining_cycles)
     unsigned i;
     // Number of cycles we ask to run - cycles that we did not execute
     // (remaining_cycles can be negative and should be close to zero)
-    unsigned completed_cycles = execute_cycles - remaining_cycles;
+    unsigned completed_cycles = (remaining_cycles < (int)execute_cycles)
+       ? (unsigned)(execute_cycles - remaining_cycles) : 0;
     cph_ugba++;   /* phase 5h: dynarec -> C round trips per frame */
     cpu_ticks += completed_cycles;
 #ifdef GBA_LINK
@@ -1552,6 +1622,7 @@ bool main_read_savestate(const u8 *src)
       bson_read_int32(p, "irq", &timer[i].irq) &&
       bson_read_int32(p, "status", &timer[i].status)))
       return false;
+    timer[i].active_period = 0x10000u << timer[i].prescale;
   }
 
   /* The direct sound step is derived from the timer's reload and prescale and the output rate: it is recomputed, not

@@ -15,7 +15,7 @@
 //  - DNS (sceNetResolver / getaddrinfo), TCP connect, the handshake, the request and the answer each have a time limit; a
 //    total limit covers the whole request. Redirects are never followed (REDIRECT). Compressed answers are refused.
 //  - HTTP/1.1 GET and POST; the answer is framed by Content-Length, by chunked coding, or by the close of the connection.
-//    The answer is limited (max_response, default 64 KiB, at most 2 MiB; TOO_LARGE past it). At most NP_HTTPS_SLOTS
+//    The answer is limited (max_response, default 64 KiB, at most 4 MiB; TOO_LARGE past it). At most NP_HTTPS_SLOTS
 //    requests exist at a time; memory is bounded by their limits (~100 KiB for one typical request).
 //  - keep_alive (optional) keeps one TLS connection to the last host for 30 s: a login followed by a ranking call pays one handshake.
 //    A reused connection that turns out dead is replaced once, silently (so make POSTs safe to repeat).
@@ -33,7 +33,7 @@ extern "C" {
 #define NP_HTTPS_SLOTS 4
 #define NP_HTTPS_MAX_URL 1023
 #define NP_HTTPS_MAX_REQUEST_BODY (64u * 1024u)
-#define NP_HTTPS_MAX_RESPONSE_LIMIT (2u * 1024u * 1024u)
+#define NP_HTTPS_MAX_RESPONSE_LIMIT (4u * 1024u * 1024u)
 #define NP_HTTPS_DEFAULT_MAX_RESPONSE (64u * 1024u)
 #define NP_HTTPS_MAX_HEADERS 8
 #define NP_HTTPS_MAX_HEADER_BYTES 1024

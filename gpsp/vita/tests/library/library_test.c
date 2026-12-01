@@ -2,9 +2,14 @@
 #include "../../pspcompat.h"
 #include "../../vstyle.h"
 #include "../../artfetch.h"
+#include "../../gbkind.h"
+#include "../../ui_host_hooks.h"
 #include "../../../psp/video_psp.h"
 static SceUID record_directory_open(const char *path);
 static int record_directory_read(SceUID dir, SceIoDirent *entry);
+static int record_zip_console(const char *path, unsigned size);
+static int record_md_bin_ok(const char *path);
+static int record_gbk_decide(const char *path);
 unsigned record_artwork_list(const char *const *paths, const char *const *names, int n);
 static int fixture_art_progress(int *seen, int *total, int *have);
 static int fixture_art_active(void);
@@ -17,6 +22,9 @@ static void record_art_retry(void);
 #define sceIoDopen record_directory_open
 #undef sceIoDread
 #define sceIoDread record_directory_read
+#define ui_host_zip_console record_zip_console
+#define ui_host_md_bin_ok record_md_bin_ok
+#define gbk_decide record_gbk_decide
 #define artfetch_list record_artwork_list
 #define artfetch_progress fixture_art_progress
 #define artfetch_active fixture_art_active
@@ -26,6 +34,9 @@ static void record_art_retry(void);
 #define vid_text record_ui_text
 #define vid_text_center record_ui_center
 #include "../../../psp/ui_psp.c"
+#undef ui_host_zip_console
+#undef ui_host_md_bin_ok
+#undef gbk_decide
 #undef artfetch_list
 #undef artfetch_progress
 #undef artfetch_active
@@ -40,10 +51,12 @@ static void record_art_retry(void);
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utime.h>
 #include "../../upscale_vita.h"
 
 static int handed, handed_n;
 static unsigned directory_opens;
+static unsigned zip_peeks, md_bin_checks, gb_decides;
 static int fail_directory_read_after = -1;
 static unsigned slow_read_us;            /* simulated card: time per entry */
 void pspcompat_host_advance(unsigned us);
@@ -139,6 +152,24 @@ static int record_directory_read(SceUID dir, SceIoDirent *entry)
    if (slow_read_us)
       pspcompat_host_advance(slow_read_us);
    return pc_io_dread(dir, entry);
+}
+
+static int record_zip_console(const char *path, unsigned size)
+{
+   zip_peeks++;
+   return ui_host_zip_console(path, size);
+}
+
+static int record_md_bin_ok(const char *path)
+{
+   md_bin_checks++;
+   return ui_host_md_bin_ok(path);
+}
+
+static int record_gbk_decide(const char *path)
+{
+   gb_decides++;
+   return gbk_decide(path);
 }
 
 unsigned record_artwork_list(const char *const *paths, const char *const *names, int n)
@@ -963,6 +994,271 @@ static void test_cold_start(const char *root)
    puts("PASS: cold start (first frame, input, identical final list, stop, budget, missing mount, return)");
 }
 
+static void write_minimal_zip(const char *path, const char *entry_name, const unsigned char *data, size_t dlen)
+{
+   unsigned char hdr[30], cd[46], eocd[22];
+   size_t nlen = strlen(entry_name);
+   uint32_t crc = (uint32_t)fe_crc32(0, data, dlen);
+   uint32_t cd_off = (uint32_t)(30 + nlen + dlen);
+   uint32_t cd_sz = (uint32_t)(46 + nlen);
+   FILE *f = fopen(path, "wb");
+   check(f != NULL, "create synthetic zip archive");
+   memset(hdr, 0, sizeof(hdr));
+   hdr[0] = 0x50; hdr[1] = 0x4B; hdr[2] = 0x03; hdr[3] = 0x04;
+   hdr[4] = 20;
+   hdr[14] = (unsigned char)crc; hdr[15] = (unsigned char)(crc >> 8);
+   hdr[16] = (unsigned char)(crc >> 16); hdr[17] = (unsigned char)(crc >> 24);
+   hdr[18] = hdr[22] = (unsigned char)dlen;
+   hdr[19] = hdr[23] = (unsigned char)(dlen >> 8);
+   hdr[26] = (unsigned char)nlen;
+   fwrite(hdr, 1, sizeof(hdr), f);
+   fwrite(entry_name, 1, nlen, f);
+   fwrite(data, 1, dlen, f);
+   memset(cd, 0, sizeof(cd));
+   cd[0] = 0x50; cd[1] = 0x4B; cd[2] = 0x01; cd[3] = 0x02;
+   cd[4] = 20; cd[6] = 20;
+   memcpy(cd + 16, hdr + 14, 12);
+   cd[28] = (unsigned char)nlen;
+   fwrite(cd, 1, sizeof(cd), f);
+   fwrite(entry_name, 1, nlen, f);
+   memset(eocd, 0, sizeof(eocd));
+   eocd[0] = 0x50; eocd[1] = 0x4B; eocd[2] = 0x05; eocd[3] = 0x06;
+   eocd[8] = eocd[10] = 1;
+   eocd[12] = (unsigned char)cd_sz; eocd[13] = (unsigned char)(cd_sz >> 8);
+   eocd[16] = (unsigned char)cd_off; eocd[17] = (unsigned char)(cd_off >> 8);
+   fwrite(eocd, 1, sizeof(eocd), f);
+   fclose(f);
+}
+
+static void write_md_bin(const char *path, int valid_sega, size_t extra)
+{
+   unsigned char buf[0x200];
+   FILE *f;
+   size_t i;
+   memset(buf, 0, sizeof(buf));
+   if (valid_sega)
+      memcpy(buf + 0x100, "SEGA MEGA DRIVE ", 16);
+   f = fopen(path, "wb");
+   check(f != NULL, "create synthetic bin/md file");
+   fwrite(buf, 1, sizeof(buf), f);
+   for (i = 0; i < extra; i++)
+      fputc(0, f);
+   fclose(f);
+}
+
+static void test_rommeta_cache_and_cancel(const char *root)
+{
+   char dir[1024], cache_path[1024], p[1024], lpl_dir[1024];
+   unsigned char gba_payload[32];
+   struct stat st_before, st_after;
+   unsigned char *snap1 = NULL, *snap2 = NULL;
+   int n;
+
+   snprintf(dir, sizeof(dir), "%s/rommeta_lib", root);
+   check(mkdir(dir, 0777) == 0, "create rommeta fixture folder");
+   memset(gba_payload, 0, sizeof(gba_payload));
+   snprintf(p, sizeof(p), "%s/Packed.zip", dir);
+   write_minimal_zip(p, "Packed.gba", gba_payload, sizeof(gba_payload));
+   gb_file(dir, "ColorHack.gb", 0x80);
+   gb_file(dir, "PlainCart.gbc", 0x00);
+   snprintf(p, sizeof(p), "%s/Genesis.bin", dir);
+   write_md_bin(p, 1, 0);
+   snprintf(p, sizeof(p), "%s/NotGenesis.bin", dir);
+   write_md_bin(p, 0, 0);
+   snprintf(p, sizeof(p), "%s/README.md", dir);
+   write_md_bin(p, 0, 0);
+   {
+      FILE *f;
+      snprintf(p, sizeof(p), "%s/Disc1.cue", dir);
+      f = fopen(p, "wb"); check(f != NULL, "cue1"); fputs("FILE \"Disc1.bin\" BINARY\n", f); fclose(f);
+      snprintf(p, sizeof(p), "%s/Disc2.cue", dir);
+      f = fopen(p, "wb"); check(f != NULL, "cue2"); fputs("FILE \"Disc2.bin\" BINARY\n", f); fclose(f);
+      snprintf(p, sizeof(p), "%s/Multi.m3u", dir);
+      f = fopen(p, "wb"); check(f != NULL, "m3u"); fputs("Disc1.cue\nDisc2.cue\n", f); fclose(f);
+      snprintf(p, sizeof(p), "%s/Music.m3u", dir);
+      f = fopen(p, "wb"); check(f != NULL, "music m3u"); fputs("track01.mp3\n", f); fclose(f);
+   }
+
+   snprintf(cache_path, sizeof(cache_path), "%s/cache/rommeta_v1.bin", g_dir_base);
+   remove(cache_path);
+   rom_cache_clear();
+   zip_peeks = md_bin_checks = gb_decides = 0;
+
+   n = rom_scan(dir, FE_CONSOLE_GBA);
+   check(n == 1 && !strcmp(g_roms[0].base, "Packed.zip"),
+         "first scan classifies zipped GBA ROM");
+   check(g_rom_cache[FE_CONSOLE_GBC].valid && g_rom_cache[FE_CONSOLE_GBC].n == 1 &&
+         !strcmp(g_rom_cache[FE_CONSOLE_GBC].entries[0].base, "ColorHack.gb"),
+         "first scan classifies .gb with Color header into GBC");
+   check(g_rom_cache[FE_CONSOLE_GB].valid && g_rom_cache[FE_CONSOLE_GB].n == 1 &&
+         !strcmp(g_rom_cache[FE_CONSOLE_GB].entries[0].base, "PlainCart.gbc"),
+         "first scan classifies plain .gbc into GB");
+   check(g_rom_cache[FE_CONSOLE_MD].valid && g_rom_cache[FE_CONSOLE_MD].n == 1 &&
+         !strcmp(g_rom_cache[FE_CONSOLE_MD].entries[0].base, "Genesis.bin"),
+         "first scan accepts Genesis.bin and rejects NotGenesis.bin / README.md");
+   check(g_rom_cache[FE_CONSOLE_SCD].valid && g_rom_cache[FE_CONSOLE_SCD].n == 1 &&
+         !strcmp(g_rom_cache[FE_CONSOLE_SCD].entries[0].base, "Multi.m3u"),
+         "first scan accepts Multi.m3u and prunes its cues / skips Music.m3u");
+   check(zip_peeks == 1 && gb_decides == 2 && md_bin_checks == 3,
+         "first scan peeks each archive/gb/bin/md file once");
+   check(stat(cache_path, &st_before) == 0 && st_before.st_size > 16,
+         "first complete scan writes rommeta_v1.bin to <data_root>/cache");
+
+   /* Second scan after clearing RAM caches (simulates cold boot / core return):
+    * 100% cache hits with 0 re-peeks. */
+   rom_cache_clear();
+   zip_peeks = md_bin_checks = gb_decides = 0;
+   n = rom_scan(dir, FE_CONSOLE_GBA);
+   check(n == 1 && !strcmp(g_roms[0].base, "Packed.zip"),
+         "second scan restores zipped GBA ROM from disk metadata cache");
+   check(g_rom_cache[FE_CONSOLE_GBC].valid && g_rom_cache[FE_CONSOLE_GBC].n == 1 &&
+         g_rom_cache[FE_CONSOLE_GB].valid && g_rom_cache[FE_CONSOLE_GB].n == 1 &&
+         g_rom_cache[FE_CONSOLE_MD].valid && g_rom_cache[FE_CONSOLE_MD].n == 1 &&
+         g_rom_cache[FE_CONSOLE_SCD].valid && g_rom_cache[FE_CONSOLE_SCD].n == 1,
+         "second scan produces identical lists across all consoles");
+   check(zip_peeks == 0 && gb_decides == 0 && md_bin_checks == 0,
+         "second scan gets 100%% cache hits with 0 re-peeks");
+   check(g_rommeta_hits >= 7 && g_rommeta_misses == 0,
+         "rommeta counters record hits and zero misses on warm cache");
+
+   /* Invalidation 1: changing file size invalidates only that entry. */
+   snprintf(p, sizeof(p), "%s/NotGenesis.bin", dir);
+   write_md_bin(p, 1, 64);
+   rom_cache_clear();
+   zip_peeks = md_bin_checks = gb_decides = 0;
+   (void)rom_scan(dir, FE_CONSOLE_GBA);
+   check(zip_peeks == 0 && gb_decides == 0 && md_bin_checks == 1,
+         "changing one file's size invalidates and re-peeks only that file");
+   check(g_rom_cache[FE_CONSOLE_MD].valid && g_rom_cache[FE_CONSOLE_MD].n == 2,
+         "resized NotGenesis.bin now classified as Genesis ROM");
+
+   /* Invalidation 2: changing mtime (same size) invalidates only that entry. */
+   {
+      struct utimbuf ut;
+      snprintf(p, sizeof(p), "%s/ColorHack.gb", dir);
+      check(stat(p, &st_after) == 0, "stat ColorHack.gb");
+      gb_file(dir, "ColorHack.gb", 0x00);
+      ut.actime = st_after.st_atime;
+      ut.modtime = st_after.st_mtime + 10;
+      check(utime(p, &ut) == 0, "shift ColorHack.gb mtime by +10s");
+   }
+   rom_cache_clear();
+   zip_peeks = md_bin_checks = gb_decides = 0;
+   (void)rom_scan(dir, FE_CONSOLE_GBA);
+   check(zip_peeks == 0 && md_bin_checks == 0 && gb_decides == 1,
+         "changing one file's mtime (same size) invalidates and re-peeks only that file");
+   check(g_rom_cache[FE_CONSOLE_GB].valid && g_rom_cache[FE_CONSOLE_GB].n == 2 &&
+         g_rom_cache[FE_CONSOLE_GBC].valid && g_rom_cache[FE_CONSOLE_GBC].n == 0,
+         "modified ColorHack.gb moves to GB list");
+
+   /* Cancelled scan must NOT overwrite/corrupt existing valid rommeta_v1.bin. */
+   check(stat(cache_path, &st_before) == 0, "stat valid rommeta_v1.bin");
+   snap1 = (unsigned char *)malloc((size_t)st_before.st_size);
+   check(snap1 != NULL, "alloc cache snapshot");
+   {
+      FILE *f = fopen(cache_path, "rb");
+      check(f != NULL && fread(snap1, 1, (size_t)st_before.st_size, f) == (size_t)st_before.st_size,
+            "read rommeta_v1.bin snapshot");
+      fclose(f);
+   }
+   gb_file(dir, "CancelledNew.gb", 0x80);
+   slow_read_us = 100000u;
+   pspcompat_host_pad(boot_pad);
+   rom_cache_clear();
+   boot_t0 = sceKernelGetSystemTimeLow();
+   pad_circle_release_before_us = 0;
+   pad_circle_after_us = 2u * slow_read_us;
+   (void)rom_scan_boot(dir, FE_CONSOLE_GBA);
+   pad_circle_after_us = 0;
+   slow_read_us = 0;
+   pspcompat_host_pad(NULL);
+   check(g_scan_stop == 1, "cancelled boot scan sets g_scan_stop");
+   check(stat(cache_path, &st_after) == 0 && st_after.st_size == st_before.st_size,
+         "cancelled scan leaves rommeta_v1.bin size unchanged");
+   snap2 = (unsigned char *)malloc((size_t)st_after.st_size);
+   check(snap2 != NULL, "alloc cache snapshot 2");
+   {
+      FILE *f = fopen(cache_path, "rb");
+      check(f != NULL && fread(snap2, 1, (size_t)st_after.st_size, f) == (size_t)st_after.st_size,
+            "read post-cancel rommeta_v1.bin");
+      fclose(f);
+   }
+   check(memcmp(snap1, snap2, (size_t)st_before.st_size) == 0,
+         "cancelled scan does not corrupt or overwrite valid rommeta_v1.bin");
+   free(snap1);
+   free(snap2);
+
+   /* Playlist and cover inbox scanning respect g_scan_stop (Circle cancel). */
+   snprintf(lpl_dir, sizeof(lpl_dir), "%s/retroarch", g_dir_base);
+   (void)mkdir(lpl_dir, 0777);
+   snprintf(lpl_dir, sizeof(lpl_dir), "%s/retroarch/playlists", g_dir_base);
+   (void)mkdir(lpl_dir, 0777);
+   {
+      FILE *f;
+      snprintf(p, sizeof(p), "%s/Nintendo - Game Boy Advance.lpl", lpl_dir);
+      f = fopen(p, "wb");
+      check(f != NULL, "write sample playlist");
+      fputs("{\"items\":[{\"path\":\"ux0:roms/Packed.zip\",\"label\":\"Packed\"}]}\n", f);
+      fclose(f);
+   }
+   g_lpl_read = 0;
+   g_scan_stop = 1;
+   lib_playlists_read();
+   check(g_lpl_read == 0 && g_lpl.nlist == 0,
+         "lib_playlists_read aborts immediately when g_scan_stop is set");
+   g_scan_stop = 0;
+   lib_playlists_read();
+   check(g_lpl_read == 1 && g_lpl.nlist == 1,
+         "lib_playlists_read completes normally when not cancelled");
+   g_scan_stop = 1;
+   lib_playlists_read();
+   check(g_lpl.nlist == 1,
+         "cancelled lib_playlists_read preserves previously loaded playlists");
+   g_scan_stop = 0;
+
+   {
+      char inbox[1024];
+      snprintf(inbox, sizeof(inbox), "%s/covers", g_dir_base);
+      (void)mkdir(inbox, 0777);
+      snprintf(p, sizeof(p), "%s/Packed.png", inbox);
+      {
+         FILE *f = fopen(p, "wb");
+         check(f != NULL, "write sample cover inbox file");
+         fputs("fake", f);
+         fclose(f);
+      }
+      g_scan_stop = 1;
+      n = rom_scan(dir, FE_CONSOLE_GBA); /* note: resets g_scan_stop when !g_scan_active */
+      g_scan_stop = 1;
+      ui_cover_inbox_scan(n);
+      check(cover_inbox_files() == 0,
+            "ui_cover_inbox_scan skips card scanning when g_scan_stop is set");
+      g_scan_stop = 0;
+      ui_cover_inbox_scan(n);
+      check(cover_inbox_files() == 1,
+            "ui_cover_inbox_scan scans inbox normally when not cancelled");
+      remove(p);
+   }
+   /* Deleting a file and doing a clean rescan prunes its stale entry from rommeta_v1.bin. */
+   {
+      struct stat st1, st2;
+      check(stat(cache_path, &st1) == 0, "stat rommeta_v1.bin before delete");
+      snprintf(p, sizeof(p), "%s/CancelledNew.gb", dir);
+      check(remove(p) == 0, "delete CancelledNew.gb");
+      snprintf(p, sizeof(p), "%s/Packed.zip", dir);
+      check(remove(p) == 0, "delete Packed.zip");
+      rom_cache_clear();
+      zip_peeks = md_bin_checks = gb_decides = 0;
+      n = rom_scan(dir, FE_CONSOLE_GBA);
+      check(n == 0 && zip_peeks == 0 && md_bin_checks == 0 && gb_decides == 0,
+            "rescan after delete uses warm cache for remaining files");
+      check(stat(cache_path, &st2) == 0 &&
+            (size_t)st2.st_size == (size_t)st1.st_size - 2u * sizeof(rommeta_ent),
+            "clean rescan prunes deleted entries from rommeta_v1.bin");
+   }
+   puts("PASS: persistent rommeta disk cache and Circle cancel edge cases");
+}
+
 int main(void)
 {
    char root[] = "/tmp/vitadhoc-library-XXXXXX", roms[1024], other[1024];
@@ -977,6 +1273,7 @@ int main(void)
    g_pcfg.console = FE_CONSOLE_GBA;
    test_cover_progress();
    test_cold_start(root);
+   test_rommeta_cache_and_cancel(root);
    test_gb_header_lists(root);
    test_text_fast();
    test_find_view();

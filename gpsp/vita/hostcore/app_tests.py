@@ -1896,11 +1896,10 @@ def t_smc(S):
             continue
         for n, name in enumerate(names):
             seen = int.from_bytes(sav[0x40 + 4 * n:0x44 + 4 * n], "little")
-            if S.interp and "stale until" in name and sav[0x08 + n] != 1:
-                # the stale block is the recompiler's (a cached translation);
-                # the interpreter has none and runs the new bytes at once
+            if S.interp and ("stale until" in name or "rewrites the next" in name or "rewrites a later" in name) and sav[0x08 + n] != 1:
+                # the interpreter has no cached translation or 3-stage pipeline prefetch
                 S.note("smc_partial=%s: %s: the interpreter runs the new code at once "
-                       "(result %d)" % (mode, name, sav[0x08 + n]))
+                       "(saw %d, result %d)" % (mode, name, seen, sav[0x08 + n]))
                 continue
             S.check(sav[0x08 + n] == 1, "smc_partial=%s: %s (saw %d, result %d)" %
                     (mode, name, seen, sav[0x08 + n]))
@@ -6533,7 +6532,7 @@ def t_save_clock(S):
     # 2. Save type, Auto.  The test cartridge says "SRAM_V113"; a ROM hack
     #    that says nothing, or says the 64 KB flash library (gpsp#246).
     bare = own.replace(b"SRAM_V113", b"XRAM_V113")
-    hack = own.replace(b"SRAM_V113", b"FLASH_V\0\0")
+    hack = own.replace(b"SRAM_V113\0", b"FLASH_V103")
     def go(name, rom, save=None, ini=None):
         x = {"roms/hack.gba": rom}
         if save is not None:

@@ -231,7 +231,7 @@ int gamedb_known_name(const char *name)
 void gamedb_base_title(const char *name, char *out, size_t cap)
 {
    char t[256];
-   const char *par;
+   const char *par, *brk;
    size_t n, i;
 
    if (!out || !cap)
@@ -240,6 +240,9 @@ void gamedb_base_title(const char *name, char *out, size_t cap)
    if (!name)
       return;
    par = strstr(name, " (");
+   brk = strstr(name, " [");
+   if (brk && (!par || brk < par))
+      par = brk;
    n = par ? (size_t)(par - name) : strlen(name);
    if (n >= sizeof(t))
       n = sizeof(t) - 1;

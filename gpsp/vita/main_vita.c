@@ -1288,14 +1288,13 @@ static int g_game_console;               /* (defined below) */
 
 /* The default per console: Auto where a run-ahead frame (about twice a plain one, docs/PERFORMANCE.md) leaves room on the model,
  * Off where it does not.  The GBA's frame, state and translation cache do not leave it: Off, and not offered. */
-static int app_quick_default(int console)
+int app_quick_default(int console)
 {
    switch (console)
    {
       case FE_CONSOLE_GB:
       case FE_CONSOLE_GBC:
       case FE_CONSOLE_NES:
-      case FE_CONSOLE_WSWAN:
          return AHEAD_MODE_AUTO;
       default:
          return AHEAD_MODE_OFF;

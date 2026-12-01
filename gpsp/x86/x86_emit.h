@@ -635,8 +635,11 @@ typedef enum
   x86_emit_ret();                                                             \
 
 #define generate_cycle_update()                                               \
-  x86_emit_sub_reg_imm(reg_cycles, cycle_count);                              \
-  cycle_count = 0                                                             \
+  if(cycle_count)                                                             \
+  {                                                                           \
+    x86_emit_sub_reg_imm(reg_cycles, cycle_count);                            \
+    cycle_count = 0;                                                          \
+  }                                                                           \
 
 #define generate_branch_patch_conditional(dest, offset)                       \
   *((u32 *)(dest)) = x86_relative_offset(dest, offset, 4)                     \
@@ -1553,9 +1556,24 @@ u32 execute_store_cpsr_body()
   arm_decode_half_trans_of();                                                 \
   arm_access_memory_imm_##adjust_op(adjust_dir_op, reverse_dir_op)            \
 
+#define arm_access_memory_sync_store()                                        \
+  if ((pc >> 24) == 3 && (condition & 0x0F) == 0x0E)                          \
+  {                                                                           \
+    generate_cycle_update();                                                  \
+  }
+
+#define arm_access_memory_sync_load()                                         \
+  if ((pc >> 24) == 3 && (condition & 0x0F) == 0x0E && cycle_count > 1)       \
+  {                                                                           \
+    cycle_count -= 1;                                                         \
+    generate_cycle_update();                                                  \
+    cycle_count = 1;                                                          \
+  }
+
 #define arm_access_memory(access_type, direction, adjust_op, mem_type,        \
  offset_type)                                                                 \
 {                                                                             \
+  arm_access_memory_sync_##access_type();                                     \
   arm_data_trans_##offset_type(adjust_op,                                     \
    arm_access_memory_adjust_op_##direction,                                   \
    arm_access_memory_reverse_op_##direction);                                 \
@@ -1674,6 +1692,7 @@ u32 execute_store_cpsr_body()
   generate_load_reg(a0, rn);                                                  \
   generate_load_reg(a1, rm);                                                  \
   generate_store_reg(a2, rd);                                                 \
+  generate_store_reg_i32(pc + 4, REG_PC);                                     \
   generate_function_call(execute_store_##type);                               \
 }                                                                             \
 
@@ -2225,9 +2244,11 @@ static void function_cc execute_swi(u32 pc)
   generate_condition(a0);                                                     \
 
 #define arm_b()                                                               \
+  if ((pc >> 24) == 3) { cycle_count += 2; generate_cycle_update(); }         \
   generate_branch()                                                           \
 
 #define arm_bl()                                                              \
+  if ((pc >> 24) == 3) { cycle_count += 2; generate_cycle_update(); }         \
   generate_load_pc(a0, (pc + 4));                                             \
   generate_store_reg(a0, REG_LR);                                             \
   generate_branch()                                                           \
@@ -2307,6 +2328,7 @@ static void function_cc execute_swi(u32 pc)
   generate_sub(a0, a1);                                                       \
   generate_store_reg(a0, 3);                                                  \
   generate_branch_patch_conditional(jmpinst, translation_ptr);                \
+  generate_store_reg_i32(0xe3a02004, REG_BUS_VALUE);                          \
 }
 
 #define arm_hle_div_arm(cpu_mode)                                             \
@@ -2326,6 +2348,7 @@ static void function_cc execute_swi(u32 pc)
   generate_sub(a0, a1);                                                       \
   generate_store_reg(a0, 3);                                                  \
   generate_branch_patch_conditional(jmpinst, translation_ptr);                \
+  generate_store_reg_i32(0xe3a02004, REG_BUS_VALUE);                          \
 }
 
 #define generate_translation_gate(type)                                       \

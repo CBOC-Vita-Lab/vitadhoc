@@ -124,6 +124,9 @@ typedef enum
   /* Machine defined storage */
   REG_USERDEF       = 32,
 
+  /* Live remaining-cycle snapshot at I/O accesses (0xFFFFFFFF when unset). */
+  REG_IO_CYC        = 61,
+
   /* Set by every palette store (C write_palette*, the MIPS and x86 store
    * stubs), cleared only by the ME_MIDFRAME_LOG capture (video_me_log.h).
    * The palette's twin of OAM_UPDATED.  The last slot: the ARM backends use
@@ -256,6 +259,7 @@ void flush_translation_cache_rom(void);
 u32 gpsp_jit_counters(u32 *out, u32 n);        /* WP0, see cpu_threaded.c */
 void flush_translation_cache_ram(void);
 void flush_translation_cache_ram_smc(void);   /* dynarec stubs only */
+u32 function_cc smc_write_flush(u32 write_addr, u32 old_op); /* dynarec stubs: 1 if pipeline-prefetched */
 void flush_translation_cache_ram_dma(void);   /* dynarec stubs only */
 void dump_translation_cache(void);
 void init_dynarec_caches(void);

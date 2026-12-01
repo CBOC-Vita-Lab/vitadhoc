@@ -919,6 +919,11 @@ StartResult MdPlayer::start(int argc, char **argv, const std::string &root, bool
 	apply_core_options();
 	pic_lcd_table();                  /* built here, once, before another thread may draw with it */
 	look_apply(0);
+	{
+		pk::PaceConfig pc = pacer_.config();
+		pc.budget_us = (md_host_fps() < 55.0 && !pal_fast()) ? 20000u : 16683u;
+		pacer_.configure(pc);
+	}
 	pacer_.set_enabled(steady_);
 	const PadModel *model = model_by_name(console_);
 	if (!model) model = &model_md();
@@ -1231,7 +1236,7 @@ void MdPlayer::speed_start()
 	/* a disc's state is about 1 MB (a cartridge's 0.15 MB): 10 frames on Sega CD (~6/s) and 4 frames on cartridges (~15/s) keeps rewind smooth
 	 * while cutting state-copy and delta-pack overhead; the ring stretches the interval further when the picture changes much (FMV) */
 	speed_.start(md_host_fps(), scd_ ? 10 : 4, speed_settings());
-	ahead_.set_frame_us((uint32_t) (1e6 / md_host_fps() + 0.5));
+	ahead_.set_frame_us((md_host_fps() < 55.0 && !pal_fast()) ? (uint32_t) (1e6 / md_host_fps() + 0.5) : 16683u);
 	set_quick(quick_);
 	/* with a writer thread the rewind states are packed there (the game thread only copies the state); without one capture_commit packs at once */
 	speed_.rewind().set_async(pf_->wake_writer(), &SpeedGlue::wake, &glue_);
@@ -1813,7 +1818,16 @@ void MdPlayer::on_change(int row, int v)
 		const double before = md_host_fps();
 		region_ = clampi(v, 0, 3);
 		md_host_set_region(region_);
-		if (md_host_fps() != before) { timing_changed_ = true; ahead_.set_frame_us((uint32_t) (1e6 / md_host_fps() + 0.5)); logf("region %d: %.4f Hz now\n", region_, md_host_fps()); }
+		if (md_host_fps() != before) {
+			timing_changed_ = true;
+			const bool pal50 = md_host_fps() < 55.0 && !pal_fast();
+			ahead_.set_frame_us(pal50 ? (uint32_t) (1e6 / md_host_fps() + 0.5) : 16683u);
+			pk::PaceConfig pc = pacer_.config();
+			pc.budget_us = pal50 ? 20000u : 16683u;
+			pacer_.configure(pc);
+			pacer_.reset(PACE_FULL);
+			logf("region %d: %.4f Hz now\n", region_, md_host_fps());
+		}
 		break;
 	}
 	case ROW_DISC: change_disc(v); break;
@@ -1822,7 +1836,16 @@ void MdPlayer::on_change(int row, int v)
 	case ROW_YM2413: ym2413_ = clampi(v, 0, 2); md_host_set_option("ym2413", ym2413_); break;
 	case ROW_STEADY: steady_ = v != 0; pacer_.set_enabled(steady_); if (!steady_) look_pace_reset(); break;
 	case ROW_HANDOFF: handoff_ = v != 0; break;
-	case ROW_PALSPEED: pal_mode_ = pk::pal_mode_of(v); break;
+	case ROW_PALSPEED: {
+		pal_mode_ = pk::pal_mode_of(v);
+		const bool pal50 = md_host_fps() < 55.0 && !pal_fast();
+		ahead_.set_frame_us(pal50 ? (uint32_t) (1e6 / md_host_fps() + 0.5) : 16683u);
+		pk::PaceConfig pc = pacer_.config();
+		pc.budget_us = pal50 ? 20000u : 16683u;
+		pacer_.configure(pc);
+		pacer_.reset(PACE_FULL);
+		break;
+	}
 	case ROW_LOOK: look_mode_ = clampi(v, 0, 2); qsync_ = true; break;       /* no row any more: the launch file and the tests */
 	case ROW_QUICK: set_quick(v); break;
 	case ROW_FLICKER: flicker_ = v != 0; md_host_set_option("sprite_limit", flicker_ ? 0 : 1); break;
@@ -2040,15 +2063,19 @@ void MdPlayer::look_second(const LookSecond &s0, uint32_t filter_max_us)
 	const int need_miss = (s.refreshes + 9) / 10;       /* 10% (LookConfig::bad_miss) */
 	/* steady pacing needs recover_ms (3 s) below recover_pct (80%) to leave half mode; if half mode persists
 	 * past that with frames still over recover_pct, pacing is trapped at 30 Hz and the look must ease */
-	const bool pace_blocked = half && ((pace_half_secs_ >= 4 && over_rec > 0) || (pace_half_secs_ >= 6 && look_over_rec_prev_ > 0));
+	const bool pal50 = md_host_fps() < 55.0 && !pal_fast();
+	const bool pal_sm = pal50 && pal_smooth() && !linked() && !half;
+	const uint32_t draw_budget_us = (pal50 && !pal_sm) ? 20000u : 16683u;
+	float peak_f = (s.filter > 0.f && filter_max_us > 0) ? (float) filter_max_us / (float) draw_budget_us : 0.f;
+	if (peak_f > 1.20f) peak_f = 1.20f;
+	const bool scaler_active = look_mode_ != 2 && pic_scaler_effective(&eff_, look_ceiling_, eff_.tier_steps) != SCALER_OFF;
+	const bool pace_blocked = half && ((scaler_active && pace_half_secs_ >= 2 && over_rec > 0) || (pace_half_secs_ >= 4 && over_rec > 0) || (pace_half_secs_ >= 2 && s.missed > 0) || (pace_half_secs_ >= 2 && peak_f >= 1.15f));
 	if (pace_blocked && s.missed < need_miss) s.missed = need_miss;
-	if (s.filter > 0.f && filter_max_us > 0 && (pace_blocked || s.missed >= need_miss)) {
+	if (peak_f > s.filter && (pace_blocked || s.missed >= need_miss)) {
 		/* high-variance scalers (ScaleCache) can average under 80% while peak frames stall the handoff
 		 * gate or block pacing recovery: report the blocking scaler peak (capped) so LookGovernor's
 		 * learned saving prevents flapping back up */
-		float peak_f = (float) filter_max_us / (float) pacer_.config().budget_us;
-		if (peak_f > 1.20f) peak_f = 1.20f;
-		if (peak_f > s.filter) s.filter = peak_f;
+		s.filter = peak_f;
 	}
 	look_over_rec_prev_ = over_rec;
 	look_bad_ = pk::LookGovernor::load_of(s) >= look_.config().bad_load || (s.refreshes > 0 && s.missed >= need_miss);

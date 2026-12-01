@@ -1,5 +1,63 @@
 # What's New
 
+## Version 2.0.3 — 2026-12-01
+
+Accuracy, performance, and reliability update verified on a physical PS Vita,
+fixing *Pokémon Monomyth* and other `agb-emu-test`-gated GBA ROM hacks with
+genuine ARM7TDMI hardware accuracy, eliminating SNES/Mega Drive/Sega CD audio
+pitch collapse and PAL 50 Hz stalls, cutting WonderSwan rewind and CPU overhead,
+speeding up repeat `uma0:` startups with a persistent metadata cache, and
+fixing cover art fetch reliability (see [Performance](docs/PERFORMANCE.md)).
+
+- **GBA hardware accuracy & ROM hack compatibility (`eboot.bin`, `gpsp/`):**
+  Implemented genuine ARM7TDMI 3-stage pipeline instruction prefetch behavior
+  for self-modifying ARM RAM code (`smc_write_flush()` checking SMC before store
+  and validating pure-ALU prefetch windows ending in unconditional `BX`), exact
+  sub-slice live timer readback and +1 cycle startup timing (`REG_IO_CYC`,
+  `timer_live_value()`, `active_period` clamping, counter latching on timer
+  stop, and ceiling-division prescaler readback), exact ARM7TDMI IWRAM
+  taken-branch (`+2`) and load/store cycle sync, and clean multi-overflow
+  catch-up for prescale and cascaded timers (`TM0..TM3`). Added 8-bit OAM and
+  OBJ VRAM write ignore, `IMC` (`0x04000800`) register persistence, `SOUNDCNT_X`
+  master-disable channel clearing, and multi-block save signature scanning for
+  32 MiB ROM hacks. Unmodified *Pokémon Monomyth v1.2* now passes both
+  `agb-emu-test` checks (`#38 Inst Prefetch` and `#16 Timer Prescaler`) with
+  zero game-specific hacks and runs on real PS Vita hardware at locked
+  `59.94 fps` (`4.42 ms` avg frame time, `L0/5` max quality, `0` underruns).
+- **SNES, Mega Drive & Sega CD audio and frame pacing (`snes.bin`, `md.bin`,
+  `playerkit`):** Fixed audio pacer `slow_` hysteresis, `SpeedMeter` settling,
+  and initial buffer priming so heavy SNES SA-1 titles (*Kirby's Dream Land 3*)
+  stay at `base=1.0000` with `0` audio chops (`trim=0`, vs 18.6% pitch drop and
+  trims in `2.0.2`). Fixed Mega Drive PAL 50 Hz `PalSmooth` synchronization and
+  `LookSecond` emu vs. draw budgets so PAL 50 Hz titles (*Addams Family Values*)
+  hold locked `59.5–60.0 fps` (`0`s `pace=half`, `max_ms_pic` `13.95 -> 6.86 ms`),
+  improved heavy NTSC scaling throughput (`26.94 -> 7.50 ms/pic`), restored Core 3
+  draw watchdog monitoring, and aligned the Cortex-A9 clock probe (`.balign 8`)
+  so all three binaries report true ~496 MHz consistently. Fixed Sega CD
+  sub-channel / disc read stability (`md/core/cd_hw/cdio.c`).
+- **WonderSwan rewind and CPU overhead (`eboot.bin`, `wswan/`):** Eliminated
+  unnecessary full-state bloat and tightened Beetle WonderSwan hot paths,
+  cutting rewind `capture_us` by **3.75×** (`6.42 -> 1.71 ms` avg, `7.47 -> 2.17 ms`
+  peak) and main CPU load by **28%** (`emu=0.61 -> 0.44`), holding locked
+  60 fps (`late=0`, `repeated=0`, `dropped=0`, `under=0`). Fixed Settings
+  displaying WonderSwan's actual `Quick response: Off` default.
+- **Fast repeat startup on `uma0:` & scan cancellation (`eboot.bin`):** Added
+  an atomic persistent ROM metadata cache (`cache/rommeta_v1.bin`) with real
+  Vita `sce_st_mtime` raw UTC invalidation (`pc_io_dread_raw()`) and stale-entry
+  pruning (`ROMMETA_FLAG_SEEN`), achieving 100% cache hit rates on warm boots
+  and eliminating redundant archive/header I/O on slow storage (GitHub `#17`).
+  Masked both `CIRCLE` and `CROSS` on scan cancellation for face-swapped /
+  Japanese Vitas and avoided clearing the list when cancelling early.
+- **Box art cover downloads (`eboot.bin`, `artfetch.c`, `np_https.cpp`):**
+  Switched reliably to the active `raw.githubusercontent.com` mirror with
+  improved TLS/HTTP error handling, capped consecutive failed responses before
+  poisoning the miss cache, and skipped redundant CRC/alt lookups when a fetch
+  already failed cleanly (GitHub `#18`).
+- **Upstream core & library backports:** Backported `GBAdhoc` `78feb7b38b`
+  (SHA-1 `pad[128]` stack overflow fix) and `rcheevos` fixes (`d3c55b974a`
+  ARM float-to-uint32 conversion, `094616b0eb` `rc_api_destroy_request` leak,
+  and `runtime_progress.c` bounds checks).
+
 ## Version 2.0.2 — 2026-11-28
 
 Maintenance and performance update verified on a physical PS Vita in both 4-core

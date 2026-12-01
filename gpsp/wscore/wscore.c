@@ -114,7 +114,12 @@ void wscore_set_vertical_play(int how)
   if (g_core) show_update();
 }
 
-void wscore_set_blend(int on) { g_blend_on = on != 0; }
+void wscore_set_blend(int on)
+{
+  int v = on != 0;
+  if (v && !g_blend_on) g_blend_stale = 1;
+  g_blend_on = v;
+}
 
 void wscore_set_mono_palette(int id)
 {
@@ -211,11 +216,13 @@ static int present(struct wscore *c)
       for (i = 0; i < WSWAN_HEIGHT; i++)
         memcpy(c->out + i * WSWAN_WIDTH, (const uint8_t *)px + (size_t)i * (size_t)pitch,
                WSWAN_WIDTH * 2);
-    if (g_blend_ok && g_blend.prev)
+    if (blend && g_blend.prev)
     {
       memcpy(g_blend.prev, c->out, (size_t)PIX * 2);
       g_blend.have_prev = 1;
     }
+    else if (g_blend_ok)
+      g_blend.have_prev = 0;
     g_blend_stale = 0;
   }
   if (c->cb.video)
@@ -464,7 +471,15 @@ long wscore_ahead_save(wscore_t *core, void *dst, size_t cap)
   uint8_t *p = (uint8_t *)dst;
   if (!all || cap < all || wswan_host_ahead_save(p, cap) != n) return -1;
   memcpy(p + n, &g_blend, sizeof(wsb));
-  if (g_blend_ok && g_blend.prev) memcpy(p + AHEAD_BLEND(n), g_blend.prev, (size_t)PIX * 2);
+  if (g_blend_on && g_blend_ok && g_blend.prev)
+    memcpy(p + AHEAD_BLEND(n), g_blend.prev, (size_t)PIX * 2);
+  else
+  {
+    wsb saved;
+    memcpy(&saved, p + n, sizeof(wsb));
+    saved.have_prev = 0;
+    memcpy(p + n, &saved, sizeof(wsb));
+  }
   return (long)all;
 }
 int wscore_ahead_load(wscore_t *core, const void *src, size_t size)
@@ -478,7 +493,10 @@ int wscore_ahead_load(wscore_t *core, const void *src, size_t size)
     wsb keep = g_blend;                 /* the buffers are this run's own; the numbers are the saved ones */
     memcpy(&g_blend, p + n, sizeof(wsb));
     g_blend.ring = keep.ring; g_blend.prev = keep.prev;
-    if (keep.prev) memcpy(keep.prev, p + AHEAD_BLEND(n), (size_t)PIX * 2);
+    if (g_blend_on && g_blend.have_prev && keep.prev)
+      memcpy(keep.prev, p + AHEAD_BLEND(n), (size_t)PIX * 2);
+    else
+      g_blend.have_prev = 0;
   }
   return 0;
 }

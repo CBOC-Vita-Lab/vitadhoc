@@ -2276,6 +2276,54 @@ static int add_alts(af_candidates *a)
    return added;
 }
 
+static void af_strip_tags(const char *stem, char *out, size_t cap)
+{
+   size_t o = 0;
+   const char *p = stem;
+   if (!out || !cap)
+      return;
+   out[0] = '\0';
+   if (!stem)
+      return;
+   while (*p && o + 1 < cap)
+   {
+      if (*p == '[' || *p == '(')
+      {
+         char close = (*p == '[') ? ']' : ')';
+         const char *end = strchr(p + 1, close);
+         if (end)
+         {
+            p = end + 1;
+            while (*p == ' ')
+               p++;
+            continue;
+         }
+      }
+      if (*p == ' ' && (o == 0 || out[o - 1] == ' '))
+      {
+         p++;
+         continue;
+      }
+      out[o++] = *p++;
+   }
+   while (o > 0 && out[o - 1] == ' ')
+      o--;
+   out[o] = '\0';
+}
+
+static int af_name_loose(char sys, const char *stem, char *out, size_t cap)
+{
+   char clean[AF_NAME_CAP];
+   if (!stem || !stem[0])
+      return 0;
+   if (gamedb_name_loose(sys, stem, out, cap))
+      return 1;
+   af_strip_tags(stem, clean, sizeof(clean));
+   if (clean[0] && strcmp(clean, stem) != 0)
+      return gamedb_name_loose(sys, clean, out, cap);
+   return 0;
+}
+
 static void candidates_init(af_candidates *a, const char *path, const char *name)
 {
    static const char TAG[13] = { 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H',
@@ -2311,13 +2359,13 @@ static void candidates_init(af_candidates *a, const char *path, const char *name
       if (a->ncand < 2 && arc.inner_stem[0])
       {
          for (k = 0; k < a->nsys && a->ncand < 3; k++)
-            if (gamedb_name_loose(TAG[a->sys[k]], arc.inner_stem, buf, AF_NAME_CAP))
+            if (af_name_loose(TAG[a->sys[k]], arc.inner_stem, buf, AF_NAME_CAP))
                cand_add(a, buf);
       }
       if (a->ncand < 2)
       {
          for (k = 0; k < a->nsys && a->ncand < 3; k++)
-            if (gamedb_name_loose(TAG[a->sys[k]], a->stem, buf, AF_NAME_CAP))
+            if (af_name_loose(TAG[a->sys[k]], a->stem, buf, AF_NAME_CAP))
                cand_add(a, buf);
       }
       cand_add(a, arc.inner_stem);
@@ -2339,7 +2387,7 @@ static void candidates_init(af_candidates *a, const char *path, const char *name
    if (a->ncand < 2)
    {
       for (k = 0; k < a->nsys && a->ncand < 3; k++)
-         if (gamedb_name_loose(TAG[a->sys[k]], a->stem, buf, AF_NAME_CAP))
+         if (af_name_loose(TAG[a->sys[k]], a->stem, buf, AF_NAME_CAP))
             cand_add(a, buf);
    }
    if (a->sys[0] == 0 && !a->ncand &&
@@ -2474,7 +2522,7 @@ static int fetch_mirror_get(int sys, int kind, const char *cand, size_t *len)
 static int fetch_art_get(int sys, int kind, const char *cand, size_t *len)
 {
    char url[AF_NAME_CAP * 3 + 128], enc[AF_NAME_CAP * 3 + 8];
-   int r;
+   int r, mirror_failed = 0;
    if (g_https_ok && g_prefer_mirror)
    {
       int mr = fetch_mirror_get(sys, kind, cand, len);
@@ -2497,12 +2545,12 @@ static int fetch_art_get(int sys, int kind, const char *cand, size_t *len)
       }
       else
       {
+         mirror_failed = 1;
          if (++g_mirror_fails >= 3)
          {
             g_prefer_mirror = 0;
             g_mirror_fails = 0;
          }
-         return GET_FAILED;
       }
    }
    url_name(cand, enc, sizeof(enc));
@@ -2519,6 +2567,8 @@ static int fetch_art_get(int sys, int kind, const char *cand, size_t *len)
       g_primary_fails = 0;
    else
       g_primary_fails++;
+   if (mirror_failed)
+      return GET_FAILED;
    if (!g_https_ok || stop_hard() || !online_check(0))
       return r;
    /* Primary failed or returned 404 (e.g. thumbnails.libretro.com outage):
@@ -2543,7 +2593,7 @@ static int fetch_art_get(int sys, int kind, const char *cand, size_t *len)
       if (mr == GET_MISSING)
       {
          g_mirror_fails = 0;
-         if (r == GET_FAILED && g_primary_fails >= 2 && !g_prefer_mirror)
+         if (r == GET_FAILED && g_primary_fails >= 1 && !g_prefer_mirror)
          {
             g_prefer_mirror = 1;
             http_close();
@@ -2577,6 +2627,7 @@ static int fetch_one(int kind, const char *path, const char *name,
 {
    int c, k, failed = 0;
    int skip_c = -1, skip_k = -1;
+   int consec_fails = 0, any_missing = 0;
    if (!a->ready)
       candidates_init(a, path, name);
    /* Reuse the winning (candidate, system) from box art first for title screens. */
@@ -2602,11 +2653,20 @@ static int fetch_one(int kind, const char *path, const char *name,
             return 1;
          }
          failed = 1;
+         consec_fails++;
+         skip_c = hc;
+         skip_k = hk;
       }
       else if (r == GET_FAILED)
+      {
          failed = 1;
+         consec_fails++;
+         skip_c = hc;
+         skip_k = hk;
+      }
       else
       {
+         any_missing = 1;
          skip_c = hc;
          skip_k = hk;
       }
@@ -2616,10 +2676,17 @@ static int fetch_one(int kind, const char *path, const char *name,
       if (c >= a->ncand)
       {
          uint32_t crc;
-         if (failed)
+         char crc_buf[AF_NAME_CAP];
+         if (failed && !any_missing)
             break;
+         if (stop_now() || !online_check(0))
+            return -1;
          if (a->crc_unavailable)
+         {
+            if (failed)
+               break;
             return 2;
+         }
          if (!a->crc_allowed || a->crc_tried)
          {
             if (add_alts(a))
@@ -2643,6 +2710,8 @@ static int fetch_one(int kind, const char *path, const char *name,
                return -1;
             }
             a->crc_unavailable = 1;
+            if (failed)
+               break;
             return 2;
          }
          if (stop_now())
@@ -2650,17 +2719,20 @@ static int fetch_one(int kind, const char *path, const char *name,
             a->crc_tried = 0;
             return -1;
          }
-         if (!gamedb_name_by_crc(crc, a->cand[a->ncand], AF_NAME_CAP) ||
-             !strcmp(a->cand[a->ncand], a->stem))
          {
-            if (add_alts(a))
+            int prev = a->ncand;
+            if (gamedb_name_by_crc(crc, crc_buf, sizeof(crc_buf)))
+               cand_add(a, crc_buf);
+            if (a->ncand == prev)
             {
-               c--;
-               continue;
+               if (add_alts(a))
+               {
+                  c--;
+                  continue;
+               }
+               break;
             }
-            break;
          }
-         a->ncand++;
       }
       if (c && !strcmp(a->cand[c], a->cand[c - 1]))
          continue;
@@ -2678,6 +2750,9 @@ static int fetch_one(int kind, const char *path, const char *name,
             if (len < 8 || memcmp(g_body, "\x89PNG\r\n\x1a\n", 8) != 0)
             {
                failed = 1;            /* a portal's page, not a picture */
+               consec_fails++;
+               if (consec_fails >= 2)
+                  break;
                continue;
             }
             if (kind == AK_BOX)
@@ -2693,9 +2768,21 @@ static int fetch_one(int kind, const char *path, const char *name,
                 a->stem, a->cand[c]);
             return 1;
          }
-         if (r == GET_FAILED)
+         if (r == GET_MISSING)
+         {
+            consec_fails = 0;
+            any_missing = 1;
+         }
+         else if (r == GET_FAILED)
+         {
             failed = 1;
+            consec_fails++;
+            if (consec_fails >= 2)
+               break;
+         }
       }
+      if (consec_fails >= 2)
+         break;
    }
    if (failed)
    {
@@ -2899,7 +2986,7 @@ static void prefetch_arm_ctx(const af_prefetch_ctx *pf)
          else
          {
             for (k = 0; k < nsys; k++)
-               if (gamedb_name_loose(TAG[sys[k]], stem, tmp, sizeof(tmp)))
+               if (af_name_loose(TAG[sys[k]], stem, tmp, sizeof(tmp)))
                   { known = 1; break; }
          }
          if (!known)
@@ -3019,6 +3106,8 @@ static void thread_main(void *arg)
    (void)arg;
    for (k = 0; k < AK_KINDS; k++)
       missing_load(k);
+   if (g_https_ok && g_prefer_mirror)
+      say("art_fetch mirror active host=%s%s", "raw.githubusercontent.com", "");
    while (!A_LOAD(g_quit))
    {
       int warmed = 0, focus_idx = -1, online_now, titles_now, work_left;
@@ -3057,7 +3146,7 @@ static void thread_main(void *arg)
       if (__atomic_exchange_n(&g_retry, 0, __ATOMIC_SEQ_CST))
       {
          prefetch_cancel();
-         g_prefer_mirror = 0;
+         g_prefer_mirror = g_https_ok ? 1 : 0;
          g_primary_fails = 0;
          g_mirror_fails = 0;
          g_online_at = 0;
@@ -3076,6 +3165,8 @@ static void thread_main(void *arg)
          inventory_dirty = 1;
          A_STORE(g_prog_seen, 0);
          say("art_fetch retry%s%s", "", "");
+         if (g_https_ok && g_prefer_mirror)
+            say("art_fetch mirror active host=%s%s", "raw.githubusercontent.com", "");
       }
       if (__atomic_exchange_n(&g_rescan, 0, __ATOMIC_SEQ_CST) && l)
       {
@@ -3360,7 +3451,7 @@ int artfetch_start(const char *root, const char *base_url, int (*online)(void))
    g_http_sock = -1;
    g_http_host[0] = '\0';
    g_http_port = 0;
-   g_prefer_mirror = 0;
+   g_prefer_mirror = g_https_ok ? 1 : 0;
    g_primary_fails = 0;
    g_mirror_fails = 0;
    g_online_at = 0;

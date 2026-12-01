@@ -1320,19 +1320,19 @@ static int run_ahead_test(const char *rom, const std::string &work)
 	/* a launch's override is for the session it came with: player.ini keeps the player's own choice */
 	EXPECT(i_on.find("quick_response=2") == std::string::npos);
 	{
-		/* the row: Speed page, Off / Auto / On, Auto by default; a change is kept */
+		/* the row: Speed page, Off / Auto / On, Off by default (opt-in); a change is kept */
 		Sess s(work + "/row/shots");
 		EXPECT(s.start(work + "/row", "snes", rom, ""));
 		if (s.pl) {
+			EXPECT(s.pl->quick() == 0);
+			EXPECT(s.pl->menu().value(snesp::SnesPlayer::ROW_QUICK) == 0);
+			s.pl->on_change(snesp::SnesPlayer::ROW_QUICK, 1);
 			EXPECT(s.pl->quick() == 1);
-			EXPECT(s.pl->menu().value(snesp::SnesPlayer::ROW_QUICK) == 1);
-			s.pl->on_change(snesp::SnesPlayer::ROW_QUICK, 0);
-			EXPECT(s.pl->quick() == 0 && !s.pl->ahead().want());
 			s.rig.run(3);
 		}
 		s.end();
 		std::vector<uint8_t> b = read_bytes(work + "/row/snes/player.ini");
-		EXPECT(std::string(b.begin(), b.end()).find("quick_response=0") != std::string::npos);
+		EXPECT(std::string(b.begin(), b.end()).find("quick_response=1") != std::string::npos);
 	}
 	/* the picture side (the hand-over's drawing thread): the player forwards it to the governor; a saturated picture side holds Auto off, a quiet one lets it start */
 	{

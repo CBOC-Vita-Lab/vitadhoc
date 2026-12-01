@@ -50,7 +50,7 @@ static long io_pread(int fd, void *b, size_t n, int64_t off) { return (long)prea
 #define HELP_FDS 8                /* the same for the helper */
 
 enum { SLOT_FREE = 0, SLOT_REQ, SLOT_BUSY, SLOT_READY, SLOT_ERR, SLOT_ABANDON };
-#define WAIT_US 2000              /* the longest the emulating thread waits for a block the helper is on (then it reads the bytes itself) */
+#define WAIT_US 8000              /* the longest the emulating thread waits for a block the helper is on (then it reads the bytes itself) */
 #define WAIT_NAPS 4000            /* the same bound counted in naps, for a platform without a clock */
 #define IDLE_US 250000            /* the longest a close (and cdio_end) waits for the helper */
 #define IDLE_NAPS 100000

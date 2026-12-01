@@ -1966,6 +1966,8 @@ u32 execute_store_cpsr_body(u32 _cpsr, u32 address)
   mips_emit_sra(reg_a0, reg_r0, 31);                                          \
   mips_emit_xor(reg_r3, reg_r0, reg_a0);                                      \
   mips_emit_subu(reg_r3, reg_r3, reg_a0);                                     \
+  generate_load_imm(reg_a0, 0xe3a02004);                                      \
+  mips_emit_sw(reg_a0, reg_base, REG_BUS_VALUE * 4);                          \
 
 #define arm_hle_div_arm(cpu_mode)                                             \
   mips_emit_div(reg_r1, reg_r0);                                              \
@@ -1974,6 +1976,8 @@ u32 execute_store_cpsr_body(u32 _cpsr, u32 address)
   mips_emit_sra(reg_a0, reg_r0, 31);                                          \
   mips_emit_xor(reg_r3, reg_r0, reg_a0);                                      \
   mips_emit_subu(reg_r3, reg_r3, reg_a0);                                     \
+  generate_load_imm(reg_a0, 0xe3a02004);                                      \
+  mips_emit_sw(reg_a0, reg_base, REG_BUS_VALUE * 4);                          \
 
 
 #ifdef GATE_NOCHECK

@@ -615,6 +615,10 @@ static int rc_runtime_progress_write_trigger(rc_runtime_progress_t* progress, co
   rc_condset_t* condset;
   int result;
 
+  if (progress->offset > progress->buffer_size ||
+      progress->buffer_size - progress->offset < 8)
+    return RC_INSUFFICIENT_BUFFER;
+
   rc_runtime_progress_write_uint(progress, trigger->state);
   rc_runtime_progress_write_uint(progress, trigger->measured_value);
 
@@ -685,7 +689,9 @@ static int rc_runtime_progress_write_achievements(rc_runtime_progress_t* progres
 
       initial_offset = progress->offset;
     } else {
-      if (progress->offset + runtime_trigger->serialized_size > progress->buffer_size)
+      uint32_t needed = runtime_trigger->serialized_size ? runtime_trigger->serialized_size : 28;
+      if (progress->offset > progress->buffer_size ||
+          needed > progress->buffer_size - progress->offset)
         return RC_INSUFFICIENT_BUFFER;
     }
 
@@ -756,7 +762,9 @@ static int rc_runtime_progress_write_leaderboards(rc_runtime_progress_t* progres
 
       initial_offset = progress->offset;
     } else {
-      if (progress->offset + runtime_lboard->serialized_size > progress->buffer_size)
+      uint32_t needed = runtime_lboard->serialized_size ? runtime_lboard->serialized_size : 32;
+      if (progress->offset > progress->buffer_size ||
+          needed > progress->buffer_size - progress->offset)
         return RC_INSUFFICIENT_BUFFER;
     }
 

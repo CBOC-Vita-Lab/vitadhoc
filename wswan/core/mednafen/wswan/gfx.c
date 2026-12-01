@@ -19,11 +19,15 @@
  */
 
 #include <string.h>
+#if defined(__ARM_NEON) && !defined(MSB_FIRST)
+#include <arm_neon.h>
+#endif
 
 #include "wswan.h"
 #include "gfx.h"
 #include "interrupt.h"
 #include "wswan-memory.h"
+#include "sound.h"
 #include "v30mz.h"
 #include "rtc.h"
 #include "comm.h"
@@ -304,7 +308,8 @@ bool wsExecuteLine(MDFN_Surface *surface, bool skip)
    }
 
    Comm_Process();
-   WSwan_CheckSoundDMA();
+   if(__builtin_expect(SoundDMAControl & 0x80, 0))
+      WSwan_CheckSoundDMA();
 
    /* Update sprite data table
     * Note: it's at 142 actually 
@@ -352,7 +357,8 @@ bool wsExecuteLine(MDFN_Surface *surface, bool skip)
    }
 
    v30mz_execute(128);
-   WSwan_CheckSoundDMA();
+   if(__builtin_expect(SoundDMAControl & 0x80, 0))
+      WSwan_CheckSoundDMA();
 
 
 #define MAX(a,b) ((a >= b) ? a : b)
@@ -704,16 +710,19 @@ void wsScanline(uint16 *target, int depth)
 
          if(windowtype == 0x20) /* Display FG only inside window */
          {
-            if((wsLine >= FGy0) && (wsLine <= FGy1))
-               for(j = FGx0; j <= FGx1 && j < 224; j++)
-                  in_window[7 + j] = 1;
+            if((wsLine >= FGy0) && (wsLine <= FGy1) && FGx0 <= FGx1 && FGx0 < 224)
+            {
+               uint32 x1 = FGx1 < 224 ? FGx1 : 223;
+               memset(in_window + 7 + FGx0, 1, x1 - FGx0 + 1);
+            }
          }
          else if(windowtype == 0x30) /* Display FG only outside window */
          {
-            for(j = 0; j < 224; j++)
+            memset(in_window + 7, 1, 224);
+            if((wsLine >= FGy0) && (wsLine <= FGy1) && FGx0 <= FGx1 && FGx0 < 224)
             {
-               if(!(j >= FGx0 && j <= FGx1) || !((wsLine >= FGy0) && (wsLine <= FGy1)))
-                  in_window[7 + j] = 1;
+               uint32 x1 = FGx1 < 224 ? FGx1 : 223;
+               memset(in_window + 7 + FGx0, 0, x1 - FGx0 + 1);
             }
          }
 
@@ -727,9 +736,8 @@ void wsScanline(uint16 *target, int depth)
       {
          bool in_window[256 + 8*2];
          memset(in_window, 0, sizeof(in_window));
-         if((wsLine >= SPRy0) && (wsLine <= SPRy1))
-            for(j = SPRx0; j <= SPRx1 && j < 256; j++)
-               in_window[7 + j] = 1;
+         if((wsLine >= SPRy0) && (wsLine <= SPRy1) && SPRx0 <= SPRx1)
+            memset(in_window + 7 + SPRx0, 1, (size_t)(SPRx1 - SPRx0) + 1);
          wsDrawSprites(b_bg, b_bg_pal, wsVMode, true, in_window);
       }
       else
@@ -761,8 +769,34 @@ void wsScanline(uint16 *target, int depth)
          case 15:
          case 16: {
             const uint8 *src = b_bg + 7;
+#if defined(__ARM_NEON) && !defined(MSB_FIRST)
+            const uint8x8x2_t p0 = vld2_u8((const uint8_t *)ColorMapG16);
+            const uint8x8x2_t p1 = vld2_u8((const uint8_t *)(ColorMapG16 + 8));
+            uint8x8x2_t lo_tbl, hi_tbl;
+            const uint8x16_t mask15 = vdupq_n_u8(15);
+            uint8_t *dst8 = (uint8_t *)target;
+            lo_tbl.val[0] = p0.val[0];
+            lo_tbl.val[1] = p1.val[0];
+            hi_tbl.val[0] = p0.val[1];
+            hi_tbl.val[1] = p1.val[1];
+            for(l = 0; l < 224; l += 16)
+            {
+               uint8x16_t idx = vandq_u8(vld1q_u8(src + l), mask15);
+               uint8x8_t idx_lo = vget_low_u8(idx);
+               uint8x8_t idx_hi = vget_high_u8(idx);
+               uint8x8x2_t out_lo, out_hi;
+               out_lo.val[0] = vtbl2_u8(lo_tbl, idx_lo);
+               out_lo.val[1] = vtbl2_u8(hi_tbl, idx_lo);
+               out_hi.val[0] = vtbl2_u8(lo_tbl, idx_hi);
+               out_hi.val[1] = vtbl2_u8(hi_tbl, idx_hi);
+               vst2_u8(dst8, out_lo);
+               vst2_u8(dst8 + 16, out_hi);
+               dst8 += 32;
+            }
+#else
             for(l=0;l<224;l++)
                target[l] = ColorMapG16[src[l]&15];
+#endif
          } break;
 
          case 24: {

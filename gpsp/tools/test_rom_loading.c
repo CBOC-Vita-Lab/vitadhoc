@@ -112,10 +112,10 @@ int main(void)
     * that the former four-to-five independent scans had to rediscover. */
    reset(2, 2*1024*1024, 0);
    memset(gamepak_buffers[0], 0xFF, 1024*1024);
-   memcpy(gamepak_buffers[0]+101, "EEPROM_V", 8);
-   memcpy(gamepak_buffers[0]+203, "SRAM_V", 6);
-   memcpy(gamepak_buffers[0]+307, "FLASH1M_V", 9);
-   memcpy(gamepak_buffers[0]+409, "FLASH512_V", 10);
+   memcpy(gamepak_buffers[0]+101, "EEPROM_V122", 11);
+   memcpy(gamepak_buffers[0]+203, "SRAM_V113", 9);
+   memcpy(gamepak_buffers[0]+307, "FLASH1M_V103", 12);
+   memcpy(gamepak_buffers[0]+409, "FLASH512_V131", 13);
    assert(rom_scan_signatures(gamepak_buffers[0], 1024*1024) ==
           (ROM_SIG_EEPROM | ROM_SIG_SRAM | ROM_SIG_FLASH1M | ROM_SIG_FLASH5));
 
@@ -123,7 +123,7 @@ int main(void)
     * next resident block and still finds later ROM backup metadata. */
    memset(gamepak_buffers[0], 0xFF, 1024*1024);
    memset(gamepak_buffers[1], 0xFF, 1024*1024);
-   memcpy(gamepak_buffers[1]+4, "FLASH_V", 7);
+   memcpy(gamepak_buffers[1]+4, "FLASH_V123", 10);
    gamepak_size = 2*1024*1024;
    assert(rom_scan_signatures(gamepak_buffers[0], 1024*1024) == 0);
    assert(rom_scan_signatures_in_memory() == ROM_SIG_FLASH5);

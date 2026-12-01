@@ -43,6 +43,7 @@ typedef struct
   u32 direct_sound_channels;
   u32 irq;
   u32 status;
+  u32 active_period;
 } timer_type;
 
 typedef enum

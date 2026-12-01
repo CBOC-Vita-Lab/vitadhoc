@@ -476,7 +476,7 @@ class ArtworkWorkerTests(unittest.TestCase):
         stats, primary_reqs = self.run_worker(
             names, {}, titles=False, mirror_routes=mroutes)
         self.assertEqual(stats['have'], 4, stats)
-        self.assertEqual(len(primary_reqs), 1, primary_reqs)
+        self.assertEqual(len(primary_reqs), 0, primary_reqs)
         self.assertEqual(len(stats['mirror_requests']), 4, stats['mirror_requests'])
         self.assertIn('art_fetch mirror active host=raw.githubusercontent.com', stats['stderr'])
         for n in names:
@@ -495,15 +495,123 @@ class ArtworkWorkerTests(unittest.TestCase):
         miss = self.root / 'boxart' / '.missing.txt'
         self.assertFalse(miss.exists() and 'Transient Mirror Error' in miss.read_text())
 
+    def test_mirror_failure_falls_back_to_primary(self):
+        name = 'Fallback Cover.gba'
+        mroutes = {
+            '/libretro-thumbnails/Nintendo_-_Game_Boy_Advance/master/Named_Boxarts/'
+            'Fallback Cover.png': (500, b'mirror down')
+        }
+        stats, primary_reqs = self.run_worker(
+            [name], self.routes(name), titles=False, mirror_routes=mroutes)
+        self.assertEqual(stats['have'], 1, stats)
+        self.assertTrue(primary_reqs)
+        self.assertEqual((self.root / 'boxart' / 'Fallback Cover.png').read_bytes(), PNG)
+
     def test_both_primary_and_mirror_404_writes_v4_missing_cache(self):
         name = 'Truly Missing Homebrew.gba'
         stats, primary_reqs = self.run_worker([name], {}, titles=False, mirror_routes={})
         self.assertEqual(stats['have'], 0)
-        self.assertTrue(primary_reqs)
+        self.assertEqual(primary_reqs, [])
         self.assertTrue(stats['mirror_requests'])
         miss = (self.root / 'boxart' / '.missing.txt').read_text()
         self.assertTrue(miss.startswith('# VitAdhoc artwork misses v4\n'), miss)
         self.assertIn('Truly Missing Homebrew', miss)
+
+    def test_fetch_one_tries_crc_and_alts_after_candidate_failure(self):
+        # When an earlier candidate returned a clean 404 (any_missing=1) and
+        # another returned 500, CRC fallback and alt regions still run.
+        payload = bytes(5 * 1024 * 1024)
+        name = 'Glitch Named.gba'
+        alt_name = 'Alt Glitch (World).gba'
+        (self.root / 'roms' / name).write_bytes(payload)
+        crc = zlib.crc32(payload)
+        (self.root / 'gamedb.txt').write_text(
+            f'C{crc:08X}\tRecovered By CRC (USA)\n'
+            f'NAaltglitch\tAlt Glitch Loose (USA)\n'
+            f'NAglitchnamed\tGlitch Named Loose (USA)\n'
+        )
+        routes = {
+            GBA + 'Named_Boxarts/Glitch Named.png': (500, b'err'),
+            GBA + 'Named_Boxarts/Recovered By CRC (USA).png': (200, PNG),
+        }
+        stats, requests = self.run_worker([name], routes, titles=False)
+        self.assertEqual(stats['have'], 1, (stats, requests))
+        self.assertEqual((self.root / 'boxart' / 'Glitch Named.png').read_bytes(), PNG)
+
+        # Also check add_alts() runs after a 404 + 500.
+        alt_routes = {
+            GBA + 'Named_Boxarts/Alt Glitch (World).png': (500, b'err'),
+            GBA + 'Named_Boxarts/Alt Glitch (USA).png': (200, PNG),
+        }
+        stats2, reqs2 = self.run_worker([alt_name], alt_routes, titles=False)
+        self.assertEqual(stats2['have'], 1, (stats2, reqs2))
+        self.assertEqual((self.root / 'boxart' / 'Alt Glitch (World).png').read_bytes(), PNG)
+
+    def test_fetch_one_caps_consecutive_failures_and_skips_crc_without_missing(self):
+        # All-500 without any 404 skips hashing a large (>4 MiB) ROM and alt region fanout.
+        name = 'Rate Limited (World).gba'
+        routes = {
+            GBA + 'Named_Boxarts/Rate Limited (World).png': (500, b'err'),
+        }
+        stats, requests = self.run_worker([name], routes, titles=False, size=5 * 1024 * 1024)
+        self.assertEqual(stats['have'], 0)
+        self.assertLessEqual(stats['rom_bytes'], 4, stats)
+        self.assertEqual([r for r in requests if '/Named_Boxarts/' in r],
+                         [GBA + 'Named_Boxarts/Rate Limited (World).png'])
+
+        # 2 consecutive 500s stop before trying a 3rd candidate.
+        (self.root / 'gamedb.txt').write_text('NAcaptest\tCap Test Loose (USA)\n')
+        cap_name = 'Cap Test.gba'
+        cap_routes = {
+            GBA + 'Named_Boxarts/Cap Test Loose (USA).png': (500, b'err'),
+            GBA + 'Named_Boxarts/Cap Test.png': (500, b'err'),
+        }
+        stats2, reqs2 = self.run_worker([cap_name], cap_routes, titles=False, size=5 * 1024 * 1024)
+        self.assertEqual(stats2['have'], 0)
+        self.assertLessEqual(stats2['rom_bytes'], 4, stats2)
+        self.assertEqual(len([r for r in reqs2 if '/Named_Boxarts/' in r]), 2, reqs2)
+
+        # Title reuse 500 sets skip_c/skip_k so the main loop does not re-request the same URL.
+        reuse_name = 'Reuse Fail (World) (Rev 1).gba'
+        reuse_routes = {
+            GBA + 'Named_Boxarts/Reuse Fail (USA).png': (200, PNG),
+            GBA + 'Named_Titles/Reuse Fail (USA).png': (500, b'err'),
+        }
+        _, reqs3 = self.run_worker([reuse_name], reuse_routes, titles=True)
+        title_reqs = [r for r in reqs3 if '/Named_Titles/' in r]
+        self.assertEqual(title_reqs[0], GBA + 'Named_Titles/Reuse Fail (USA).png', title_reqs)
+        self.assertEqual(title_reqs.count(GBA + 'Named_Titles/Reuse Fail (USA).png'), 1, title_reqs)
+
+    def test_bracket_tags_and_zipped_headered_roms_loose_match(self):
+        import zipfile
+        SNES = '/Nintendo - Super Nintendo Entertainment System/'
+        NES = '/Nintendo - Nintendo Entertainment System/'
+        (self.root / 'gamedb.txt').write_text(
+            'NAbracketgame\tBracket Game (USA)\n'
+            'NDchronotrigger\tChrono Trigger (USA)\n'
+            'NDstarocean\tStar Ocean (Japan)\n'
+            'NEsupermariobros\tSuper Mario Bros. (World)\n'
+        )
+        # Unarchived bracket-tagged ROMs (including [DeJap Translation v1.0])
+        names = ['Bracket Game [U].gba', 'Star Ocean [DeJap Translation v1.0].smc']
+        # Zipped headered .smc and .nes whose raw archive CRC misses gamedb
+        snes_zip = self.root / 'roms' / 'Chrono Trigger[U][!].zip'
+        with zipfile.ZipFile(snes_zip, 'w') as zf:
+            zf.writestr('Chrono Trigger[U][!].smc', b'\x00' * 512 + b'SNESROM' * 64)
+        nes_zip = self.root / 'roms' / 'Super Mario Bros (!).zip'
+        with zipfile.ZipFile(nes_zip, 'w') as zf:
+            zf.writestr('Super Mario Bros(!).nes', b'NES\x1a\x01\x01\x00\x00' + b'\x00' * 8 + b'NESROM' * 64)
+        names += ['Chrono Trigger[U][!].zip', 'Super Mario Bros (!).zip']
+        routes = {
+            GBA + 'Named_Boxarts/Bracket Game (USA).png': (200, PNG),
+            SNES + 'Named_Boxarts/Star Ocean (Japan).png': (200, PNG),
+            SNES + 'Named_Boxarts/Chrono Trigger (USA).png': (200, PNG),
+            NES + 'Named_Boxarts/Super Mario Bros. (World).png': (200, PNG),
+        }
+        stats, requests = self.run_worker(names, routes, titles=False)
+        self.assertEqual(stats['have'], 4, (stats, requests))
+        for n in names:
+            self.assertEqual((self.root / 'boxart' / (Path(n).stem + '.png')).read_bytes(), PNG)
 
     def test_title_screen_reuses_winning_boxart_candidate(self):
         name = 'Alt Reuse (World) (Rev 1).gba'

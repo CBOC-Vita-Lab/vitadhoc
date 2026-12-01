@@ -303,7 +303,7 @@ TEST(cores_resume_does_not_use_hold_bar_from_unusable)
 	f.sys.set({ 970 });
 	CHECK(f.c.on_resume());                      /* but a working core after resume is picked up */
 	CHECK(f.c.core3_usable());
-	CHECK(f.c.plan(snes_req()).find(R_AUDIO_OUT)->on_core3);
+	CHECK(f.c.plan(snes_req()).find(R_DRAW)->on_core3);
 }
 
 /* ---------------- the planner ---------------- */
@@ -333,7 +333,7 @@ TEST(cores_plan_snes_player_helpers_beside_the_composer)
 		SLOT(p, R_APU, 0, CORE_U2, 0x60, 0x60);
 		SLOT(p, R_UPSCALE, 0, CORE_U0, 0xA0, 0xA0);
 		SLOT(p, R_UPSCALE, 1, CORE_U2, 0xA0, 0xA0);
-		SLOT(p, R_AUDIO_OUT, 0, c3 ? CORE_SYS : CORE_U2, 0x40, 0x40);
+		SLOT(p, R_AUDIO_OUT, 0, CORE_U2, 0x40, 0x40);
 		/* the drawing thread (compose) is on core 1 (three cores; threads.ini draw_core) and no helper shares that core with it or with the PPU thread */
 		CHECK_EQ(p.find(R_UPSCALE, 0)->mask & CORE_U1, 0);
 		CHECK_EQ(p.find(R_UPSCALE, 1)->mask & CORE_U1, 0);
@@ -370,7 +370,7 @@ TEST(cores_plan_4core_snes)
 	SLOT(p, R_EMU_MAIN, 0, CORE_U0, 0x60, 0x60);
 	SLOT(p, R_RENDER, 0, CORE_U1, 0x58, 0x58);
 	SLOT(p, R_APU, 0, CORE_U2, 0x60, 0x60);
-	SLOT(p, R_AUDIO_OUT, 0, CORE_SYS, 0x40, 0x40);
+	SLOT(p, R_AUDIO_OUT, 0, CORE_U2, 0x40, 0x40);
 	SLOT(p, R_DRAW, 0, CORE_SYS, 0x60, 0x60);
 	SLOT(p, R_WRITER, 0, CORE_SYS, 0xA0, 0xA0);
 }
@@ -394,8 +394,8 @@ TEST(cores_plan_4core_nes_and_wide)
 	SLOT(p3, R_WIDE_SCOUT, 0, CORE_U2, 0xA0, 0xA0);
 	const Plan p = make_plan(nes_req(), true);
 	SLOT(p, R_WIDE_COMPOSE, 0, CORE_U1, 0x68, 0x68);       /* nothing else wants core 1: it keeps a core of its own */
-	SLOT(p, R_WIDE_SCOUT, 0, CORE_U2, 0xA0, 0xA0);         /* and the look-ahead has core 2 to itself now audio left it */
-	SLOT(p, R_AUDIO_OUT, 0, CORE_SYS, 0x40, 0x40);
+	SLOT(p, R_WIDE_SCOUT, 0, CORE_U2, 0xA0, 0xA0);
+	SLOT(p, R_AUDIO_OUT, 0, CORE_U2, 0x40, 0x40);          /* audio out stays on core 2 at 0x40 rather than crowding core 3 */
 	SLOT(p, R_DRAW, 0, CORE_SYS, 0x60, 0x60);
 	/* SNES with a PPU and APU thread and the wide composer: the composer takes core 3 with the audio thread */
 	Request r = snes_req();
@@ -414,8 +414,8 @@ Request md_req() {
 }
 
 /* the Sega player (md.bin): the core on core 0, the drawing thread on core 1, audio out + writer + scaler helper 0 on core 2, scaler helper 1 on
- * core 0 below the core's priority (it runs in that thread's gaps); with the extra core audio, writer and helper 1 move there and a third
- * helper takes core 0's gaps; the drawing thread never moves */
+ * core 0 below the core's priority (it runs in that thread's gaps); with the extra core writer and helper 1 move there and a third
+ * helper takes core 0's gaps; audio out stays on core 2 at 0x40; the drawing thread moves to core 3 only when VDP is on */
 TEST(cores_plan_md_player_golden)
 {
 	const Plan p3 = make_plan(md_req(), false);
@@ -429,7 +429,7 @@ TEST(cores_plan_md_player_golden)
 	const Plan p4 = make_plan(md_req(), true);
 	SLOT(p4, R_EMU_MAIN, 0, CORE_U0, 0x60, 0x60);
 	SLOT(p4, R_DRAW, 0, CORE_U1, 0x60, 0x60);
-	SLOT(p4, R_AUDIO_OUT, 0, CORE_SYS, 0x40, 0x40);
+	SLOT(p4, R_AUDIO_OUT, 0, CORE_U2, 0x40, 0x40);
 	SLOT(p4, R_WRITER, 0, CORE_SYS, 0xA0, 0xA0);
 	SLOT(p4, R_UPSCALE, 0, CORE_U2, 0xA0, 0xA0);
 	SLOT(p4, R_UPSCALE, 1, CORE_SYS, 0xA0, 0xA0);
@@ -490,8 +490,8 @@ TEST(cores_plan_invariants_every_role_combination)
 									fprintf(stderr, "    whole-core roles %d and %d share (profile %d bits %x)\n", (int) a.role, (int) b.role, prof, bits);
 									CHECK(false);
 								}
-								/* R4: audio out never with a spinner */
-								if (a.role == R_AUDIO_OUT && b.spins) CHECK(false);
+								/* audio out outranks any spinning role it shares core 2 with */
+								if (a.role == R_AUDIO_OUT && b.spins) CHECK(a.prio < b.prio);
 							}
 						}
 					}
@@ -518,7 +518,7 @@ TEST(cores_plan_follows_the_verdict)
 	f.c.probe();
 	const Plan a = f.c.plan(snes_req());
 	CHECK(a.core3);
-	CHECK(a.find(R_AUDIO_OUT)->on_core3);
+	CHECK(a.find(R_DRAW)->on_core3);
 	Fx g({ 10 });
 	g.c.probe();
 	const Plan b = g.c.plan(snes_req());
@@ -581,7 +581,7 @@ TEST(cores_watchdog_trips_on_a_dead_thread)
 	/* the roles move back: the plan is the three-core one, and the poll is quiet from now on */
 	const Plan p = w.f.c.plan(snes_req());
 	CHECK(!p.core3);
-	CHECK_EQ(p.find(R_AUDIO_OUT)->mask, CORE_U2);
+	CHECK_EQ(p.find(R_DRAW)->mask, CORE_U1);
 	for (int i = 0; i < 50; i++) CHECK(!w.frame(false));
 	CHECK_EQ(w.f.c.trips(), 1);
 }

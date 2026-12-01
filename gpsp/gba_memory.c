@@ -164,6 +164,9 @@ static void gbc_trigger_sound(u32 value)
    u32 channel;
    render_gbc_sound();
 
+   if (!sound_on)
+      return;
+
    /* Trigger all 4 GBC sound channels */
    for (channel = 0; channel < 4; channel++)
    {
@@ -203,16 +206,23 @@ static void sound_control_x(u32 value)
    {
       if (sound_on != 1)
          sound_on = 1;
+      value = (value & 0xFFF0) | (read_ioreg(REG_SOUNDCNT_X) & 0x000F);
    }
    else
    {
       u32 i;
       for (i = 0; i < 4; i++)
+      {
          gbc_sound_channel[i].active_flag = 0;
+         gbc_sound_channel[i].status = GBC_SOUND_INACTIVE;
+      }
       sound_on = 0;
+      gbc_sound_master_volume_right = 0;
+      gbc_sound_master_volume_left = 0;
+      write_ioreg(REG_SOUNDCNT_L, 0);
+      value &= 0xFFF0;
    }
 
-   value = (value & 0xFFF0) | (read_ioreg(REG_SOUNDCNT_X) & 0x000F);
    write_ioreg(REG_SOUNDCNT_X, value);
 }
 
@@ -266,8 +276,46 @@ void sound_frequency_changed(void)
      (gbc_sound_buffer_index + buffer_adjust) % BUFFER_SIZE;                  \
   }                                                                           \
 
-static void trigger_timer(u32 timer_number, u32 value)
+/* Internal Memory Control (0x04000800, mirrored every 64 KiB). */
+static u32 reg_imc = 0x0D000020u;
+
+static inline u32 io_live_elapsed(void)
 {
+  u32 rem = reg[REG_IO_CYC];
+  if (rem == 0xFFFFFFFFu)
+    return 0;
+  s32 srem = (s32)rem;
+  if (srem >= (s32)execute_cycles)
+    return 0;
+  return (u32)((s32)execute_cycles - srem);
+}
+
+static u16 timer_live_value(u32 t)
+{
+  u32 elapsed = io_live_elapsed();
+  s32 cur = timer[t].count - (s32)elapsed;
+  u32 prescale = timer[t].prescale;
+  u32 active_p = timer[t].active_period;
+  u32 reload_p = timer[t].reload << prescale;
+  if (!reload_p) reload_p = 0x10000u;
+  if (!active_p) active_p = 0x10000u << prescale;
+  if (cur > (s32)active_p)
+    cur = (s32)active_p;
+  if (cur <= 0)
+  {
+    u32 wraps = ((u32)(-cur) / reload_p) + 1;
+    cur += (s32)(wraps * reload_p);
+  }
+  {
+    u32 ticks_left = ((u32)cur + ((1u << prescale) - 1u)) >> prescale;
+    return (u16)(-(s32)ticks_left);
+  }
+}
+
+static cpu_alert_type trigger_timer(u32 timer_number, u32 value)
+{
+   cpu_alert_type alert = CPU_ALERT_NONE;
+
    if (value & 0x80)
    {
       if(timer[timer_number].status == TIMER_INACTIVE)
@@ -287,9 +335,7 @@ static void trigger_timer(u32 timer_number, u32 value)
 
          timer_reload <<= prescale;
          timer[timer_number].count = timer_reload;
-
-         if(timer_reload < execute_cycles)
-            execute_cycles = timer_reload;
+         timer[timer_number].active_period = timer_reload;
 
          if(timer_number < 2)
          {
@@ -301,16 +347,45 @@ static void trigger_timer(u32 timer_number, u32 value)
             adjust_sound_buffer(timer_number, 0);
             adjust_sound_buffer(timer_number, 1);
          }
+
+         if (((timer[timer_number].status == TIMER_PRESCALE && timer_number < 3 &&
+               timer[timer_number + 1].status == TIMER_CASCADE &&
+               timer_reload <= 4) ||
+              (timer[timer_number].status == TIMER_CASCADE && timer_number > 0 &&
+               timer[timer_number - 1].status == TIMER_PRESCALE &&
+               (timer[timer_number - 1].reload << timer[timer_number - 1].prescale) <= 4)) &&
+             reg[CPU_HALT_STATE] == CPU_ACTIVE)
+         {
+            u32 pair_period = (timer[timer_number].status == TIMER_PRESCALE)
+               ? timer_reload
+               : (timer[timer_number - 1].reload << timer[timer_number - 1].prescale);
+            reg[CPU_HALT_STATE] = CPU_DMA;
+            reg[REG_SLEEP_CYCLES] = 0x80000000u | pair_period;
+            alert = CPU_ALERT_HALT;
+         }
+         else if (timer[timer_number].status == TIMER_PRESCALE)
+         {
+            u32 elapsed = io_live_elapsed();
+            u32 startup = (reg[REG_IO_CYC] != 0xFFFFFFFFu) ? 1u : 0u;
+            timer[timer_number].count = (s32)(timer_reload + elapsed + startup);
+            if (timer_reload + elapsed + startup < execute_cycles &&
+                reg[REG_IO_CYC] != 0xFFFFFFFFu &&
+                reg[CPU_HALT_STATE] == CPU_ACTIVE)
+               alert = CPU_ALERT_HALT;
+         }
       }
    }
    else
    {
       if(timer[timer_number].status != TIMER_INACTIVE)
       {
+         if (timer[timer_number].status == TIMER_PRESCALE)
+            write_ioreg(REG_TMXD(timer_number), timer_live_value(timer_number));
          timer[timer_number].status = TIMER_INACTIVE;
       }
    }
    write_ioreg(REG_TMXCNT(timer_number), value);
+   return alert;
 }
 
 bool is_known_game = false;
@@ -721,7 +796,7 @@ u8 read_backup(u32 address)
     if (flash_bank_cnt == FLASH_SIZE_128KB)
     {
       /* ID manufacturer type */
-      if(address == 0x0000)
+      if((address & 1) == 0)
       {
         if (flash_device_id == FLASH_DEVICE_SANYO_128KB)
           value = FLASH_MANUFACTURER_SANYO;
@@ -729,7 +804,7 @@ u8 read_backup(u32 address)
           value = FLASH_MANUFACTURER_MACRONIX;
       }
       /* ID device type */
-      else if(address == 0x0001)
+      else
       {
         if (flash_device_id == FLASH_DEVICE_SANYO_128KB)
           value = FLASH_DEVICE_SANYO_128KB;
@@ -740,10 +815,10 @@ u8 read_backup(u32 address)
     else
     {
       /* ID manufacturer type */
-      if(address == 0x0000)
+      if((address & 1) == 0)
         value = FLASH_MANUFACTURER_PANASONIC;
       /* ID device type */
-      else if(address == 0x0001)
+      else
         value = FLASH_DEVICE_PANASONIC_64KB;
     }
   }
@@ -1023,6 +1098,11 @@ static inline bool io_read_zero16(u32 offset)
 u32 function_cc read_io_register16(u32 address)
 {
   u32 offset = (address & 0x00ffffff) & ~1U;
+  if ((offset & 0xFFFF) == 0x0800)
+    return reg_imc & 0xFFFF;
+  if ((offset & 0xFFFF) == 0x0802)
+    return (reg_imc >> 16) & 0xFFFF;
+
   if (io_read_open_bus16(offset))
   {
     u32 value;
@@ -1076,6 +1156,18 @@ u32 function_cc read_io_register16(u32 address)
       return value & 0xF7E0;
     case 0x0DE:
       return value & 0xFFE0;
+    case 0x100:
+    case 0x104:
+    case 0x108:
+    case 0x10C:
+    {
+      u32 t = (offset - 0x100) >> 2;
+      if (timer[t].status == TIMER_PRESCALE)
+        return timer_live_value(t);
+      return value;
+    }
+    case 0x132:
+      return value & 0xC3FF;
     default:
       return value;
   }
@@ -1084,6 +1176,9 @@ u32 function_cc read_io_register16(u32 address)
 u32 function_cc read_io_register8(u32 address)
 {
   u32 offset = address & 0x00ffffff;
+  if ((offset & 0xFFFC) == 0x0800)
+    return (reg_imc >> ((offset & 3) * 8)) & 0xFF;
+
   if (io_read_open_bus16(offset))
   {
     u32 value;
@@ -1098,6 +1193,9 @@ u32 function_cc read_io_register8(u32 address)
 u32 function_cc read_io_register32(u32 address)
 {
   u32 offset = (address & 0x00ffffff) & ~3U;
+  if ((offset & 0xFFFF) == 0x0800)
+    return reg_imc;
+
   if (io_read_open_bus16(offset) || io_read_open_bus16(offset + 2))
   {
     u32 value;
@@ -1320,8 +1418,19 @@ static inline s32 signext28(u32 value)
 cpu_alert_type function_cc write_io_register16(u32 address, u32 value)
 {
   DRPH_SCOPE(DRPH_MEMC);
-  uint32_t ioreg = ((address & 0xffffff) >> 1);
+  u32 offset = (address & 0xffffff) & ~1U;
+  uint32_t ioreg = (offset >> 1);
   value &= 0xffff;
+
+  if ((offset & 0xFFFF) == 0x0800) {
+    reg_imc = (reg_imc & ~0x0000FFFFu) | (value & 0x0021u);
+    return CPU_ALERT_NONE;
+  }
+  if ((offset & 0xFFFF) == 0x0802) {
+    reg_imc = (reg_imc & ~0xFFFF0000u) | ((value & 0x0F00u) << 16);
+    return CPU_ALERT_NONE;
+  }
+
   switch(ioreg)
   {
     case REG_DISPCNT:
@@ -1462,10 +1571,10 @@ cpu_alert_type function_cc write_io_register16(u32 address, u32 value)
     case REG_TM3D: count_timer(3); break;
 
     /* Timer control register (0..3)*/
-    case REG_TM0CNT: trigger_timer(0, value); break;
-    case REG_TM1CNT: trigger_timer(1, value); break;
-    case REG_TM2CNT: trigger_timer(2, value); break;
-    case REG_TM3CNT: trigger_timer(3, value); break;
+    case REG_TM0CNT: return trigger_timer(0, value);
+    case REG_TM1CNT: return trigger_timer(1, value);
+    case REG_TM2CNT: return trigger_timer(2, value);
+    case REG_TM3CNT: return trigger_timer(3, value);
 
     // Serial port registers
     case REG_SIOCNT:
@@ -1473,6 +1582,11 @@ cpu_alert_type function_cc write_io_register16(u32 address, u32 value)
 
     case REG_RCNT:
       return write_rcnt(value);
+
+    // Keypad control: bits 10-13 are unused and must read back 0
+    case REG_P1CNT:
+      write_ioreg(REG_P1CNT, value & 0xC3FF);
+      break;
 
     // Interrupt flag, clears the bits it tries to write
     case REG_IF:
@@ -1533,6 +1647,11 @@ cpu_alert_type function_cc write_io_register8(u32 address, u32 value)
     else
       value = (value & 0xff) | (read_ioreg(address >> 1) & 0xff00);
     return write_io_register16(address & ~1U, value);
+  }
+
+  if ((address & 0xFFFC) == 0x0800) {
+    u32 shift = (address & 3) * 8;
+    reg_imc = ((reg_imc & ~(0xFFu << shift)) | ((value & 0xFFu) << shift)) & 0x0F000021u;
   }
 
   return CPU_ALERT_NONE;
@@ -1615,6 +1734,14 @@ void function_cc write_backup(u32 address, u32 value)
 
   if(backup_type == BACKUP_UNKN)
     backup_type = BACKUP_SRAM;
+
+  // Single-byte 0xF0 exits FLASH_ID_MODE regardless of command position/address
+  if(backup_type == BACKUP_FLASH && flash_mode == FLASH_ID_MODE && value == 0xF0)
+  {
+    flash_mode = FLASH_BASE_MODE;
+    flash_command_position = 0;
+    return;
+  }
 
   // gamepak SRAM or Flash ROM
   if((address == 0x5555) && (flash_mode != FLASH_WRITE_MODE))
@@ -1752,9 +1879,12 @@ void function_cc write_backup(u32 address, u32 value)
   vram_dirty_marks++                                                          \
 
 #define write_vram8()                                                         \
-  vram_mark(address);                                                         \
-  address &= ~0x01;                                                           \
-  address16(vram, address) = eswap16((value << 8) | value)                    \
+  if (address < (((read_ioreg(REG_DISPCNT) & 7) >= 3) ? 0x14000u : 0x10000u)) \
+  {                                                                           \
+    vram_mark(address);                                                       \
+    address &= ~0x01;                                                         \
+    address16(vram, address) = eswap16((value << 8) | value);                 \
+  }                    \
 
 #define write_vram16()                                                        \
   vram_mark(address);                                                         \
@@ -3525,6 +3655,7 @@ void init_memory(void)
 
   rtc_state = RTC_DISABLED;
   memset(gpio_regs, 0, sizeof(gpio_regs));
+  reg_imc = 0x0D000020u;
   reg[REG_BUS_VALUE] = 0xe129f000;
 }
 
@@ -3610,7 +3741,9 @@ bool memory_check_savestate(const u8 *src)
       !bson_has_bytes(memdoc, "oamram", sizeof(oam_ram)) ||
       !bson_has_bytes(memdoc, "palram", sizeof(palette_ram)) ||
       !bson_has_bytes(memdoc, "ioregs", sizeof(io_registers)) ||
-      !bson_contains_key(memdoc, "dma-bus", BSON_TYPE_INT32))
+      !bson_contains_key(memdoc, "dma-bus", BSON_TYPE_INT32) ||
+      (bson_find_key(memdoc, "imc") &&
+       !bson_contains_key(memdoc, "imc", BSON_TYPE_INT32)))
      return false;
 
   /* The renderer indexes a 160-line target whenever VBlank is clear.
@@ -3776,6 +3909,14 @@ bool memory_read_savestate(const u8 *src)
     bson_read_int32_array(bakdoc, "rtc-data-words", rtc_data_array, 2)))
     return false;
 
+  if (!bson_read_int32(memdoc, "imc", &reg_imc))
+    reg_imc = 0x0D000020u;
+  reg[REG_IO_CYC] = 0xFFFFFFFFu;
+
+  write_ioreg(REG_BG0CNT, read_ioreg(REG_BG0CNT) & 0xDFFF);
+  write_ioreg(REG_BG1CNT, read_ioreg(REG_BG1CNT) & 0xDFFF);
+  write_ioreg(REG_P1CNT, read_ioreg(REG_P1CNT) & 0xC3FF);
+
   /* rtc-base-time is optional for forward-compat with states written
    * before deterministic RTC; if absent, keep whatever load_gamepak
    * captured at content load. */
@@ -3849,6 +3990,7 @@ unsigned memory_write_savestate(u8 *dst)
   RW_ARR_WRITE(dst, "palram", palette_ram, sizeof(palette_ram));
   RW_ARR_WRITE(dst, "ioregs", io_registers, sizeof(io_registers));
   bson_write_int32(dst, "dma-bus", dma_bus_val);
+  bson_write_int32(dst, "imc", reg_imc);
   bson_finish_document(dst, wbptr);
 
   bson_start_document(dst, "backup", wbptr);
@@ -4075,6 +4217,13 @@ enum
   ROM_SIG_FLASH5  = (1 << 3)
 };
 
+static bool rom_has_3digits(const u8 *p)
+{
+  return p[0] >= '0' && p[0] <= '9' &&
+         p[1] >= '0' && p[1] <= '9' &&
+         p[2] >= '0' && p[2] <= '9';
+}
+
 /* Scan the first resident ROM block once for every backup marker.  The former
  * code made four or five independent full-buffer passes before deciding
  * whether the slower whole-cache scan was needed.  ROM loading is already
@@ -4097,24 +4246,29 @@ static u32 rom_scan_signatures(const u8 *rom, u32 rom_size)
     switch (rom[i])
     {
       case 'E':
-        if (!(found & ROM_SIG_EEPROM) && left >= sizeof(sig_eeprom) - 1 &&
-            memcmp(&rom[i], sig_eeprom, sizeof(sig_eeprom) - 1) == 0)
+        if (!(found & ROM_SIG_EEPROM) && left >= sizeof(sig_eeprom) - 1 + 3 &&
+            memcmp(&rom[i], sig_eeprom, sizeof(sig_eeprom) - 1) == 0 &&
+            rom_has_3digits(&rom[i + sizeof(sig_eeprom) - 1]))
           found |= ROM_SIG_EEPROM;
         break;
       case 'S':
-        if (!(found & ROM_SIG_SRAM) && left >= sizeof(sig_sram) - 1 &&
-            memcmp(&rom[i], sig_sram, sizeof(sig_sram) - 1) == 0)
+        if (!(found & ROM_SIG_SRAM) && left >= sizeof(sig_sram) - 1 + 3 &&
+            memcmp(&rom[i], sig_sram, sizeof(sig_sram) - 1) == 0 &&
+            rom_has_3digits(&rom[i + sizeof(sig_sram) - 1]))
           found |= ROM_SIG_SRAM;
         break;
       case 'F':
-        if (!(found & ROM_SIG_FLASH1M) && left >= sizeof(sig_flash1m) - 1 &&
-            memcmp(&rom[i], sig_flash1m, sizeof(sig_flash1m) - 1) == 0)
+        if (!(found & ROM_SIG_FLASH1M) && left >= sizeof(sig_flash1m) - 1 + 3 &&
+            memcmp(&rom[i], sig_flash1m, sizeof(sig_flash1m) - 1) == 0 &&
+            rom_has_3digits(&rom[i + sizeof(sig_flash1m) - 1]))
           found |= ROM_SIG_FLASH1M;
         if (!(found & ROM_SIG_FLASH5) &&
-            ((left >= sizeof(sig_flash512) - 1 &&
-              memcmp(&rom[i], sig_flash512, sizeof(sig_flash512) - 1) == 0) ||
-             (left >= sizeof(sig_flash) - 1 &&
-              memcmp(&rom[i], sig_flash, sizeof(sig_flash) - 1) == 0)))
+            ((left >= sizeof(sig_flash512) - 1 + 3 &&
+              memcmp(&rom[i], sig_flash512, sizeof(sig_flash512) - 1) == 0 &&
+              rom_has_3digits(&rom[i + sizeof(sig_flash512) - 1])) ||
+             (left >= sizeof(sig_flash) - 1 + 3 &&
+              memcmp(&rom[i], sig_flash, sizeof(sig_flash) - 1) == 0 &&
+              rom_has_3digits(&rom[i + sizeof(sig_flash) - 1]))))
           found |= ROM_SIG_FLASH5;
         break;
     }
@@ -4128,7 +4282,8 @@ static u32 rom_scan_signatures_in_memory(void)
 {
   u32 found = 0;
   /* Buffer 0 was already scanned at every byte by detect_backup_subcircuit.
-   * Search only later resident blocks, at the historical four-byte stride. */
+   * Scan later resident blocks byte-by-byte as well so unaligned signatures
+   * (e.g. FLASH1M_V in expanded 32 MiB hacks) are never missed. */
   u32 size_left = gamepak_size > gamepak_buffer_blocksize ?
                   gamepak_size - gamepak_buffer_blocksize : 0;
   u32 buf_idx = 1;
@@ -4137,19 +4292,9 @@ static u32 rom_scan_signatures_in_memory(void)
   {
     u32 chunk_size = (size_left > gamepak_buffer_blocksize) ? gamepak_buffer_blocksize : size_left;
     u8 *chunk = gamepak_buffers[buf_idx];
-    u32 i;
 
-    for (i = 0; i < chunk_size - 10; i += 4)
-    {
-      if (chunk[i] == 'E' && !(found & ROM_SIG_EEPROM) && i + 8 <= chunk_size && memcmp(&chunk[i], "EEPROM_V", 8) == 0) found |= ROM_SIG_EEPROM;
-      else if (chunk[i] == 'S' && !(found & ROM_SIG_SRAM) && i + 6 <= chunk_size && memcmp(&chunk[i], "SRAM_V", 6) == 0) found |= ROM_SIG_SRAM;
-      else if (chunk[i] == 'F' && !(found & ROM_SIG_FLASH1M) && i + 9 <= chunk_size && memcmp(&chunk[i], "FLASH1M_V", 9) == 0) found |= ROM_SIG_FLASH1M;
-      else if (chunk[i] == 'F' && !(found & ROM_SIG_FLASH5)) {
-        if ((i + 10 <= chunk_size && memcmp(&chunk[i], "FLASH512_V", 10) == 0) ||
-            (i + 7 <= chunk_size && memcmp(&chunk[i], "FLASH_V", 7) == 0))
-          found |= ROM_SIG_FLASH5;
-      }
-    }
+    if (chunk)
+      found |= rom_scan_signatures(chunk, chunk_size);
 
     if ((found & (ROM_SIG_EEPROM | ROM_SIG_SRAM | ROM_SIG_FLASH1M | ROM_SIG_FLASH5)) ==
         (ROM_SIG_EEPROM | ROM_SIG_SRAM | ROM_SIG_FLASH1M | ROM_SIG_FLASH5))
@@ -4216,7 +4361,6 @@ static u32 detected_rom_sigs = 0;
 static void detect_backup_subcircuit(const u8 *rom, u32 rom_size)
 {
   u32 file_sigs = rom_scan_signatures(rom, rom_size);
-  detected_rom_sigs = file_sigs;
   bool has_eeprom = (file_sigs & ROM_SIG_EEPROM) != 0;
   bool has_sram = (file_sigs & ROM_SIG_SRAM) != 0;
   bool has_flash1m = (file_sigs & ROM_SIG_FLASH1M) != 0;
@@ -4225,14 +4369,29 @@ static void detect_backup_subcircuit(const u8 *rom, u32 rom_size)
   if (!has_eeprom && !has_sram && !has_flash1m && !has_flash5 &&
       rom_is_pokemon_family(rom))
   {
+    detected_rom_sigs = 0;
     backup_type_reset = BACKUP_FLASH;
     flash_bank_cnt = FLASH_SIZE_128KB;
     flash_device_id = FLASH_DEVICE_SANYO_128KB;
     return;
   }
 
-  if (!file_sigs)
-    file_sigs = rom_scan_signatures_in_memory();
+  if (!file_sigs ||
+      ((has_eeprom || has_flash5) && !has_flash1m &&
+       (gamepak_size > 16 * 1024 * 1024 || rom_is_pokemon_family(rom))))
+    file_sigs |= rom_scan_signatures_in_memory();
+
+  detected_rom_sigs = file_sigs;
+
+  /* Prefer FLASH1M_V over a weak EEPROM_V match when both exist in the ROM. */
+  if (has_flash1m ||
+      (file_sigs & ROM_SIG_FLASH1M))
+  {
+    backup_type_reset = BACKUP_FLASH;
+    flash_bank_cnt = FLASH_SIZE_128KB;
+    flash_device_id = FLASH_DEVICE_SANYO_128KB;
+    return;
+  }
 
   if (has_eeprom ||
       (file_sigs & ROM_SIG_EEPROM))
@@ -4246,15 +4405,6 @@ static void detect_backup_subcircuit(const u8 *rom, u32 rom_size)
       (file_sigs & ROM_SIG_SRAM))
   {
     backup_type_reset = BACKUP_SRAM;
-    return;
-  }
-
-  if (has_flash1m ||
-      (file_sigs & ROM_SIG_FLASH1M))
-  {
-    backup_type_reset = BACKUP_FLASH;
-    flash_bank_cnt = FLASH_SIZE_128KB;
-    flash_device_id = FLASH_DEVICE_SANYO_128KB;
     return;
   }
 

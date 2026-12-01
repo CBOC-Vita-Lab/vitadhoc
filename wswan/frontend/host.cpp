@@ -241,6 +241,13 @@ static void orient_reset(void)
 	if (m) { G.table_mode = m; G.detected = (m == WSWAN_ORIENT_VERTICAL) ? WSWAN_VERTICAL : WSWAN_HORIZONTAL; G.source = WSWAN_SRC_TABLE; }
 }
 
+static unsigned ring_cap_for(unsigned hz)
+{
+	unsigned c = 65536u;
+	while (c < hz) c <<= 1;
+	return c;
+}
+
 extern "C" int wswan_host_load_mem(const uint8_t *data, size_t size, const char *name, char *err, size_t errlen)
 {
 	if (!G.inited) { errset(err, errlen, "not initialised"); return 1; }
@@ -306,8 +313,9 @@ extern "C" int wswan_host_load_mem(const uint8_t *data, size_t size, const char 
 	WSwan_SetSoundRate(G.rate);
 	G.abuf_cap = (int32)((G.rate / 70 + 8) * 2);
 	G.abuf = (int16 *)malloc(G.abuf_cap * sizeof(int16));
-	if (!G.ring || G.ring_cap != G.rate) {
-		free(G.ring); G.ring_cap = G.rate; G.ring = (int16 *)calloc(G.ring_cap, 4);
+	unsigned rcap = ring_cap_for(G.rate);
+	if (!G.ring || G.ring_cap != rcap) {
+		free(G.ring); G.ring_cap = rcap; G.ring = (int16 *)calloc(G.ring_cap, 4);
 	}
 	G.ring_head = G.ring_n = 0;
 	G.pad = 0; G.frames = 0;
@@ -335,13 +343,25 @@ extern "C" void wswan_host_set_pad(unsigned m)
 
 static void ring_push(const int16 *s, int frames)
 {
-	if (!G.ring) return;
-	for (int i = 0; i < frames; i++) {
-		if (G.ring_n == G.ring_cap) { G.ring_head = (G.ring_head + 1) % G.ring_cap; G.ring_n--; }   /* drop oldest */
-		unsigned pos = (G.ring_head + G.ring_n) % G.ring_cap;
-		G.ring[pos * 2] = s[i * 2]; G.ring[pos * 2 + 1] = s[i * 2 + 1];
-		G.ring_n++;
+	if (!G.ring || frames <= 0) return;
+	unsigned cap = G.ring_cap, mask = cap - 1;
+	if ((unsigned)frames >= cap) {
+		s += (frames - (int)cap) * 2;
+		frames = (int)cap;
+		G.ring_head = 0;
+		G.ring_n = 0;
+	} else if (G.ring_n + (unsigned)frames > cap) {
+		unsigned drop = G.ring_n + (unsigned)frames - cap;
+		G.ring_head = (G.ring_head + drop) & mask;
+		G.ring_n -= drop;
 	}
+	unsigned tail = (G.ring_head + G.ring_n) & mask;
+	unsigned first = cap - tail;
+	if (first > (unsigned)frames) first = (unsigned)frames;
+	memcpy(G.ring + tail * 2, s, first * 4);
+	if ((unsigned)frames > first)
+		memcpy(G.ring, s + first * 2, ((unsigned)frames - first) * 4);
+	G.ring_n += (unsigned)frames;
 }
 
 static void orient_update(void)
@@ -433,11 +453,12 @@ extern "C" int wswan_host_set_audio_rate(unsigned hz)
 		/* allocate first: on failure the old buffers and the old rate stay in use (returns 2, nothing changed) */
 		int32 cap = (int32)((hz / 70 + 8) * 2);
 		int16 *abuf = (int16 *)malloc(cap * sizeof(int16));
-		int16 *ring = (int16 *)calloc(hz, 4);
+		unsigned rcap = ring_cap_for(hz);
+		int16 *ring = (int16 *)calloc(rcap, 4);
 		if (!abuf || !ring) { free(abuf); free(ring); return 2; }
 		WSwan_SetSoundRate(hz);
 		free(G.abuf); G.abuf = abuf; G.abuf_cap = cap;
-		free(G.ring); G.ring = ring; G.ring_cap = hz; G.ring_head = G.ring_n = 0;
+		free(G.ring); G.ring = ring; G.ring_cap = rcap; G.ring_head = G.ring_n = 0;
 	}
 	G.rate = hz;
 	return 0;
@@ -445,12 +466,17 @@ extern "C" int wswan_host_set_audio_rate(unsigned hz)
 extern "C" unsigned wswan_host_audio_rate(void) { return G.rate; }
 extern "C" int wswan_host_audio_take(int16_t *dst, int max)
 {
-	int n = 0;
-	while (n < max && G.ring_n) {
-		dst[n * 2] = G.ring[G.ring_head * 2]; dst[n * 2 + 1] = G.ring[G.ring_head * 2 + 1];
-		G.ring_head = (G.ring_head + 1) % G.ring_cap; G.ring_n--; n++;
-	}
-	return n;
+	if (max <= 0 || !G.ring_n) return 0;
+	unsigned cap = G.ring_cap, mask = cap - 1;
+	unsigned take = (unsigned)max < G.ring_n ? (unsigned)max : G.ring_n;
+	unsigned first = cap - G.ring_head;
+	if (first > take) first = take;
+	memcpy(dst, G.ring + G.ring_head * 2, first * 4);
+	if (take > first)
+		memcpy(dst + first * 2, G.ring, (take - first) * 4);
+	G.ring_head = (G.ring_head + take) & mask;
+	G.ring_n -= take;
+	return (int)take;
 }
 extern "C" void wswan_host_set_audio_enabled(int on) { G.audio_on = on ? 1 : 0; if (!on) G.ring_n = 0; }
 
@@ -585,16 +611,6 @@ static size_t state_to_scratch(void)
 	if (!ok || !st.data || st.len > G.state_size - STATE_TRAILER) return 0;
 	return st.len;
 }
-/* CRC-32 (IEEE, reflected, as zlib). Bitwise: small, and the state is not hot. */
-static uint32_t crc32_of(const uint8_t *p, size_t n)
-{
-	uint32_t c = 0xFFFFFFFFu;
-	for (size_t i = 0; i < n; i++) {
-		c ^= p[i];
-		for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1)));
-	}
-	return ~c;
-}
 extern "C" size_t wswan_host_state_save_mem(uint8_t *buf, size_t cap)
 {
 	if (!G.loaded || cap < G.state_size) return 0;
@@ -603,7 +619,7 @@ extern "C" size_t wswan_host_state_save_mem(uint8_t *buf, size_t cap)
 	size_t body = G.state_size - STATE_TRAILER;
 	memcpy(buf, G.state_scratch, len);
 	memset(buf + len, 0, body - len);
-	uint32_t c = crc32_of(buf, body);
+	uint32_t c = crc32_buf(buf, body);
 	buf[body] = c & 0xFF; buf[body + 1] = (c >> 8) & 0xFF; buf[body + 2] = (c >> 16) & 0xFF; buf[body + 3] = c >> 24;
 	return G.state_size;
 }
@@ -616,7 +632,7 @@ extern "C" int wswan_host_state_load_mem(const uint8_t *buf, size_t n)
 	{
 		size_t body = G.state_size - STATE_TRAILER;
 		uint32_t want = (uint32_t)buf[body] | ((uint32_t)buf[body + 1] << 8) | ((uint32_t)buf[body + 2] << 16) | ((uint32_t)buf[body + 3] << 24);
-		if (crc32_of(buf, body) != want) return 3;
+		if (crc32_buf(buf, body) != want) return 3;
 		n = body;
 	}
 	/* all or nothing: the current machine is saved first and loaded back if the new state is refused. The core's loader

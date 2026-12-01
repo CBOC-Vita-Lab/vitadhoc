@@ -55,6 +55,7 @@ UI_WEAK void        ui_host_home_idle(int idle) { (void)idle; }
 UI_WEAK int         ui_host_clip_save(void)     { return 1; }
 UI_WEAK void        app_quick_options(void)     { }
 UI_WEAK int         app_quick_supported(int c)  { (void)c; return 0; }
+UI_WEAK int         app_quick_default(int c)    { return (c == FE_CONSOLE_GB || c == FE_CONSOLE_GBC || c == FE_CONSOLE_NES) ? 1 : 0; }
 UI_WEAK const char *ui_host_core4_status(void)  { return "not available"; }
 UI_WEAK const char *ui_host_look_label(void)    { return NULL; }
 UI_WEAK int ui_host_export_save(int dest, char *where, size_t wcap, char *note,

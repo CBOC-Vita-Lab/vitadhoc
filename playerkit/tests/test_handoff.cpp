@@ -276,6 +276,33 @@ TEST(handoff_census_line_and_time_lost_is_visible)
 	CHECK(r.h.census().emu_ms == 0);
 }
 
+TEST(handoff_census_line_pal_50hz_no_false_repeats)
+{
+	VirtualSys sys;
+	Handoff h;
+	HandoffConfig c;
+	c.frame_bytes = 64;
+	c.depth.max_depth = 2;
+	c.refresh_us = 16683;
+	c.frame_us = 20000;
+	h.init(c, &sys);
+	char line[400];
+	CHECK(!h.census_line(sys.t, line, sizeof line));
+	for (int i = 0; i < 50; i++) {
+		HandoffFrame *f = h.try_begin_write();
+		CHECK(f != 0);
+		f->w = 8; f->h = 8; f->pitch = 8; f->seq = (uint32_t) i; f->emu_us = 3000;
+		h.commit(f);
+		h.release(h.try_take(), 4000);
+		h.note_emulated(1);
+		sys.t += 20000;
+	}
+	CHECK(h.census_line(sys.t, line, sizeof line));
+	CHECK(strstr(line, "shown=50") != 0);
+	CHECK(strstr(line, "repeated=0") != 0);
+	h.shutdown();
+}
+
 /* ---- threads ---------------------------------------------------------------------------- */
 
 TEST(handoff_threads_full_mode_every_picture_in_order_untorn)

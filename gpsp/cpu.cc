@@ -3660,6 +3660,7 @@ u32 function_cc execute_arm_vram(u32 cycles)
   /* VRAM instructions are never cached. This also covers code rewritten by
    * scalar stores, store-multiple instructions, DMA and mirrored addresses. */
   u32 result;
+  reg[REG_IO_CYC] = 0xFFFFFFFFu;
   if ((s32)cycles <= 0) {
     result = update_gba(cycles);
     if (!completed_frame(result) && GBA_PC_UNCACHED(reg[REG_PC]))

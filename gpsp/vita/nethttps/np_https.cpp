@@ -115,9 +115,9 @@ void FreeSlotMemory(Slot* s) {
 int64_t g_floorOverride;
 
 #if defined(NP_HTTPS_HAVE_TLS)
-// The earliest time the console clock can truthfully show: the day the root list was made, or the day this file was compiled if later
-// (minus a day for time zones). A Vita whose clock was reset (battery gone, never set) shows 2011 or 2000: certificates would all look
-// "not yet valid", which a player cannot act on; "set your clock" is what they can do.
+// The earliest time the console clock can truthfully show: 180 days before the root list or compile date (at least 2026-01-01).
+// A Vita whose clock was reset (battery gone, never set) shows 2011 or 2000: certificates would all look "not yet valid", which a
+// player cannot act on; "set your clock" is what they can do, while a clock a few weeks off still fetches over HTTPS.
 int64_t BuildFloor() {
     if (g_floorOverride) return g_floorOverride;
     static int64_t floor_ = 0;
@@ -140,7 +140,9 @@ int64_t BuildFloor() {
         const int64_t compiled = (era * 146097 + (int64_t)doe - 719468) * 86400;
         if (compiled > t) t = compiled;
     }
-    const int64_t val = t - 86400;
+    const int64_t min_floor = 1767225600LL;   // 2026-01-01 00:00:00Z
+    int64_t val = t - 180LL * 86400LL;
+    if (val < min_floor) val = min_floor;
     __atomic_store_n(&floor_, val, __ATOMIC_RELEASE);
     return val;
 }

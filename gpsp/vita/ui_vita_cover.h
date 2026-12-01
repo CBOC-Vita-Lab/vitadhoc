@@ -529,6 +529,12 @@ static void ui_cover_inbox_match(int n_scan, int reload)
    int i, n = 0, waiting;
    if (reload)
    {
+      if (g_scan_stop)
+         return;
+      if (!g_scan_active)
+         pspcompat_pad_scan_cancel_begin();
+      if (scan_cancel_check())
+         return;
       cover_init(g_dir_base);
       {
          /* covers/ is there for the player to copy pictures into */
@@ -537,6 +543,8 @@ static void ui_cover_inbox_match(int n_scan, int reload)
                       COVER_INBOX_DIR) < (int)sizeof(dir))
             sceIoMkdir(dir, 0777);
       }
+      if (scan_cancel_check())
+         return;
    }
    if (n_scan <= 0 || (!reload && !cover_inbox_files()))
       return;
@@ -546,7 +554,10 @@ static void ui_cover_inbox_match(int n_scan, int reload)
    {
       for (i = 0; i < n_scan; i++)
       {
-         size_t sl = ui_rom_stem_length(g_roms[i].base);
+         size_t sl;
+         if (reload && (i & 127) == 0 && scan_cancel_check())
+            break;
+         sl = ui_rom_stem_length(g_roms[i].base);
          if (!sl || sl >= sizeof(stems[0]))
             continue;
          memcpy(stems[n], g_roms[i].base, sl);
@@ -554,9 +565,12 @@ static void ui_cover_inbox_match(int n_scan, int reload)
          p[n] = stems[n];
          n++;
       }
-      waiting = cover_inbox_match(p, n, reload);
-      if (waiting)
-         fe_evt("cover_inbox waiting=%d games=%d", waiting, n);
+      if (!reload || !g_scan_stop)
+      {
+         waiting = cover_inbox_match(p, n, reload);
+         if (waiting)
+            fe_evt("cover_inbox waiting=%d games=%d", waiting, n);
+      }
    }
    free(stems);
    free(p);

@@ -1628,15 +1628,18 @@ int rc_api_init_fetch_image_request_hosted(rc_api_request_t* request, const rc_a
 const char* rc_api_build_avatar_url(rc_buffer_t* buffer, uint32_t image_type, const char* image_name) {
   rc_api_fetch_image_request_t image_request;
   rc_api_request_t request;
+  const char* url = NULL;
   int result;
 
   memset(&image_request, 0, sizeof(image_request));
   image_request.image_type = image_type;
   image_request.image_name = image_name;
 
+  memset(&request, 0, sizeof(request));
   result = rc_api_init_fetch_image_request(&request, &image_request);
   if (result == RC_OK)
-    return rc_buffer_strcpy(buffer, request.url);
+    url = rc_buffer_strcpy(buffer, request.url);
 
-  return NULL;
+  rc_api_destroy_request(&request);
+  return url;
 }

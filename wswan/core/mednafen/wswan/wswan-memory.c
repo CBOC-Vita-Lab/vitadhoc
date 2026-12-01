@@ -53,7 +53,7 @@ static uint8 DMAControl;
 
 static uint32 SoundDMASource, SoundDMASourceSaved;
 static uint32 SoundDMALength, SoundDMALengthSaved;
-static uint8 SoundDMAControl;
+uint8 SoundDMAControl;
 static uint8 SoundDMATimer;
 
 static uint8 BankSelector[4];
@@ -625,7 +625,7 @@ int WSwan_MemoryStateAction(StateMem *sm, int load, int data_only)
       SoundDMALength       &= 0x000FFFFF;
       SoundDMALengthSaved  &= 0x000FFFFF;
 
-      for(A = 0xfe00; A <= 0xFFFF; A++)
+      for(A = 0xfe00; A <= 0xFFFF; A += 2)
          WSwan_GfxWSCPaletteRAMWrite(A, wsRAM[A]);
       ws_rebuild_read_banks();
    }

@@ -227,29 +227,35 @@ static inline bool io_read_requires_handler(u32 address)
   if (offset >= 0xE0 && offset <= 0xFE)
     return true;
 
-  /* Read masks/zero values that differ from the raw backing store. */
+  /* Read masks/zero values that differ from the raw backing store, plus
+   * live timer counter reads. */
   switch (offset)
   {
+    case 0x008:
+    case 0x00A:
+    case 0x048:
+    case 0x04A:
+    case 0x050:
+    case 0x052:
+    case 0x060:
     case 0x062:
     case 0x064:
-    case 0x136:
-    case 0x142:
-    case 0x15A:
-    case 0x206:
-    case 0x20A:
-    case 0x302:
+    case 0x066:
     case 0x068:
+    case 0x06A:
     case 0x06C:
+    case 0x06E:
+    case 0x070:
     case 0x072:
     case 0x074:
-    case 0x078:
-    case 0x084:
-    case 0x066:
-    case 0x06A:
-    case 0x06E:
     case 0x076:
+    case 0x078:
     case 0x07A:
+    case 0x07C:
     case 0x07E:
+    case 0x080:
+    case 0x082:
+    case 0x084:
     case 0x086:
     case 0x08A:
     case 0x0B8:
@@ -260,6 +266,17 @@ static inline bool io_read_requires_handler(u32 address)
     case 0x0D2:
     case 0x0DC:
     case 0x0DE:
+    case 0x100:
+    case 0x104:
+    case 0x108:
+    case 0x10C:
+    case 0x132:
+    case 0x136:
+    case 0x142:
+    case 0x15A:
+    case 0x206:
+    case 0x20A:
+    case 0x302:
       return true;
     default:
       return false;

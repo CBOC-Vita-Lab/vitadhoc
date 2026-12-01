@@ -122,6 +122,8 @@ _##symbol:
 
 #define REG_CYCLES          %ebp
 
+#define IO_CYC_SNAPSHOT   mov REG_CYCLES, (61 * 4)(REG_BASE)
+
 /* GBA_LINK: the cycle counter at an I/O write, for the link cable's event
  * time stamps (gbalink_core.c lk_io_now reads reg[62]). */
 #ifdef GBA_LINK
@@ -331,11 +333,32 @@ ext_store_eeprom16:
 #define dup8()  mov %dl, %dh
 #define noop()
 
-# Writes to EWRAM and IWRAM must check for SMC
-#define smc_check_store_aligned(opsuf, addrexp)
-#define smc_check_store(opsuf, addrexp)                                      ;\
+# Writes to EWRAM and IWRAM must check for SMC before overwriting RAM so the
+# cold SMC handler can inspect the overwritten (prefetched) ARM instruction.
+#define smc_check_store_aligned(opsuf, addrexp, label)
+#define smc_check_store(opsuf, addrexp, label)                               ;\
   cmp##opsuf $0, addrexp                            /* Check SMC mirror */   ;\
-  jne smc_write
+  jne label
+
+#define smc_cold_store_aligned(wsize, regfn)
+#define smc_cold_store(wsize, regfn)                                         ;\
+smc_write_iwram##wsize:                                                      ;\
+  mov %eax, %ecx                                                             ;\
+  and $~3, %ecx                                                              ;\
+  mov (IWRAM_OFF+0x8000)(REG_BASE, FULLREG(cx)), %ecx  /* ecx = old_op */    ;\
+  mov regfn(d), (IWRAM_OFF+0x8000)(REG_BASE, FULLREG(ax)) /* Actual write */ ;\
+  or $0x03000000, %eax                                                       ;\
+  jmp smc_write                                                              ;\
+smc_write_ewram##wsize:                                                      ;\
+  mov %eax, %ecx                                                             ;\
+  and $~3, %ecx                                                              ;\
+  mov EWRAM_OFF(REG_BASE, FULLREG(cx)), %ecx           /* ecx = old_op */    ;\
+  mov regfn(d), EWRAM_OFF(REG_BASE, FULLREG(ax))       /* Actual write */    ;\
+  push FULLREG(cx)                                     /* save old_op  */    ;\
+  MARK_RW_EWRAM_##wsize()                              /* clobbers ecx,rdx*/ ;\
+  pop FULLREG(cx)                                      /* restore old_op */  ;\
+  or $0x02000000, %eax                                                       ;\
+  jmp smc_write
 
 # VRAM dirty-page map (gba_memory.c vram_clean[], 1 KiB pages, 0 = dirty).
 # The MIPS stub has marked it since the ME renderer's dirty-page copy; this
@@ -406,6 +429,26 @@ ext_store_eeprom16:
 
 # Memory write routines
 
+# 8-bit writes to OBJ VRAM are ignored on GBA hardware (>= 0x10000 in modes 0-2,
+# >= 0x14000 in bitmap modes 3-5 per REG_DISPCNT & 7).
+#define vram_guard_8()                                                       ;\
+  movzwl IORAM_OFF(REG_BASE), %ecx                                           ;\
+  and $7, %ecx                                                               ;\
+  cmp $3, %ecx                                                               ;\
+  jb 2f                                                                      ;\
+  cmp $0x14000, %eax                                                         ;\
+  jae 3f                                                                     ;\
+  jmp 4f                                                                     ;\
+2:                                                                           ;\
+  cmp $0x10000, %eax                                                         ;\
+  jae 3f                                                                     ;\
+4:
+#define vram_ret_8()  3: ret
+#define vram_guard_16()
+#define vram_ret_16()
+#define vram_guard_32()
+#define vram_ret_32()
+
 #define write_stubs(fname, wsize, opsuf, regfn, regfn16, addrm, dup8fn)      ;\
                                                                              ;\
   /* eax: address to write to */                                             ;\
@@ -421,16 +464,18 @@ defsymbl(execute_##fname##_u##wsize)                                         ;\
                                                                              ;\
 ext_##fname##_iwram##wsize:                                                  ;\
   and $(0x7FFF & addrm), %eax                                /* Addr wrap */ ;\
+  smc_check_##fname(opsuf, IWRAM_OFF(REG_BASE, FULLREG(ax)), smc_write_iwram##wsize) ;\
   mov regfn(d), (IWRAM_OFF+0x8000)(REG_BASE, FULLREG(ax)) /* Actual write */ ;\
-  smc_check_##fname(opsuf, IWRAM_OFF(REG_BASE, FULLREG(ax)))                 ;\
   ret                                                                        ;\
                                                                              ;\
 ext_##fname##_ewram##wsize:                                                  ;\
   and $(0x3FFFF & addrm), %eax                               /* Addr wrap */ ;\
+  smc_check_##fname(opsuf, (EWRAM_OFF+0x40000)(REG_BASE, FULLREG(ax)), smc_write_ewram##wsize) ;\
   mov regfn(d), EWRAM_OFF(REG_BASE, FULLREG(ax))          /* Actual write */ ;\
   MARK_RW_EWRAM_##wsize()                 /* gba_rewind_clean[addr >> 10] = 0 */\
-  smc_check_##fname(opsuf, (EWRAM_OFF+0x40000)(REG_BASE, FULLREG(ax)))       ;\
   ret                                                                        ;\
+                                                                             ;\
+smc_cold_##fname(wsize, regfn)                                               ;\
                                                                              ;\
 ext_##fname##_vram##wsize:                                                   ;\
   and $(0x1FFFE & addrm), %eax                               /* Addr wrap */ ;\
@@ -439,10 +484,12 @@ ext_##fname##_vram##wsize:                                                   ;\
   jb 1f                                                                      ;\
   sub $0x8000, %eax                                   /* Mirror last bank */ ;\
 1:                                                                           ;\
+  vram_guard_##wsize()                                                       ;\
   mov regfn16(d), VRAM_OFF(REG_BASE, FULLREG(ax))         /* Actual write */ ;\
   MARK_VRAM_PAGE()                          /* vram_clean[addr >> 10] = 0 */ ;\
   MARK_RW_VRAM()                                                              \
   ret                                                                        ;\
+  vram_ret_##wsize()                                                         ;\
                                                                              ;\
 ext_##fname##_oam##wsize:                                                    ;\
   and $(0x3FE & addrm), %eax                                 /* Addr wrap */ ;\
@@ -452,6 +499,7 @@ ext_##fname##_oam##wsize:                                                    ;\
   ret                                                                        ;\
                                                                              ;\
 ext_##fname##_io##wsize:                                                     ;\
+  IO_CYC_SNAPSHOT                                                            ;\
   LINK_IO_SNAPSHOT                                                           ;\
   SETUP_ARGS                                                                 ;\
   CALL_FUNC(write_io_register##wsize)                    /* Call C code */   ;\
@@ -551,6 +599,12 @@ ext_load_io##rtype:                                                          ;\
   jb 7f                                                                      ;\
   cmp $0x100, %ecx                                                           ;\
   jb ext_load_slow##rtype                                                    ;\
+  cmp $0x110, %ecx                                                           ;\
+  jae 8f                                                                     ;\
+  test $2, %ecx                                                              ;\
+  jz ext_load_slow##rtype                                                    ;\
+  jmp 7f                                                                     ;\
+8:                                                                           ;\
   cmp $0x400, %ecx                                                           ;\
   jae ext_load_slow##rtype                                                   ;\
 7:                                                                           ;\
@@ -570,6 +624,7 @@ ext_load_rom##rtype:                                                         ;\
   ret                                                                        ;\
                                                                              ;\
 ext_load_slow##rtype:                                                        ;\
+  IO_CYC_SNAPSHOT                                                            ;\
   mov %edx, REG_PC(REG_BASE)                        /* Store current PC */   ;\
   SETUP_ARGS                                                                 ;\
   CALL_FUNC(slowfn)                                                          ;\
@@ -617,9 +672,16 @@ defsymbl(execute_store_cpsr)
   jmp *FULLREG(ax)
 
 
-# On writes that overwrite code, cache is flushed and execution re-started
+# On writes that overwrite code, cache is flushed and execution re-started.
+# eax = guest write address, ecx = overwritten 32-bit word (old_op).
+# Move ecx -> CARG2_REG before eax -> CARG1_REG (on Win64 CARG1_REG is ecx).
 smc_write:
-  CALL_FUNC(flush_translation_cache_ram_smc)
+  mov %ecx, CARG2_REG
+  mov %eax, CARG1_REG
+  CALL_FUNC(smc_write_flush)
+  test %eax, %eax
+  jz lookup_pc
+  ret
 lookup_pc:
   mov REG_PC(REG_BASE), CARG1_REG        # Load PC as argument0
   testl $0x20, REG_CPSR(REG_BASE)
@@ -679,7 +741,7 @@ return_to_main:
   ADDR_TYPE ext_load_slow##atype          /* 0x0E Flash ROM/SRAM           */;\
   ADDR_TYPE ext_load_slow##atype          /* 0x0F open read                */;\
 
-#define store_table(asize)                                                   ;\
+#define store_table(asize, oamfn)                                            ;\
   ADDR_TYPE ext_store_ignore              /* 0x00 BIOS, ignore             */;\
   ADDR_TYPE ext_store_ignore              /* 0x01 invalid, ignore          */;\
   ADDR_TYPE ext_store_ewram##asize        /* 0x02 EWRAM                    */;\
@@ -687,7 +749,7 @@ return_to_main:
   ADDR_TYPE ext_store_io##asize           /* 0x04 I/O registers            */;\
   ADDR_TYPE ext_store_palette##asize      /* 0x05 Palette RAM              */;\
   ADDR_TYPE ext_store_vram##asize         /* 0x06 VRAM                     */;\
-  ADDR_TYPE ext_store_oam##asize          /* 0x07 OAM RAM                  */;\
+  ADDR_TYPE oamfn                         /* 0x07 OAM RAM                  */;\
   ADDR_TYPE ext_store_gpio##asize         /* 0x08 gamepak (RTC or ignore)  */;\
   ADDR_TYPE ext_store_ignore              /* 0x09 gamepak, ignore          */;\
   ADDR_TYPE ext_store_ignore              /* 0x0A gamepak, ignore          */;\
@@ -706,9 +768,9 @@ defsymbl(x86_table_data)
   load_table(u16)
   load_table(s16)
   load_table(u32)
-  store_table(8)
-  store_table(16)
-  store_table(32)
+  store_table(8,  ext_store_ignore)
+  store_table(16, ext_store_oam16)
+  store_table(32, ext_store_oam32)
 
   # aligned word writes (non SMC signaling)
   ADDR_TYPE ext_store_ignore              # 0x00 BIOS, ignore

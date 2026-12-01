@@ -478,7 +478,7 @@ void SnesPlayer::settings_load()
 	rewind_on_ = pl.get_int("rewind", 1) != 0;
 	rewind_len_ = pl.get_int("rewind_seconds", 60) <= 30 ? 0 : 1;
 	rewind_mb_ = clampi(pl.get_int("rewind_mb", 12), 4, 24);
-	quick_ = clampi(pl.get_int("quick_response", 1), 0, 2);       /* Auto: the governor starts it only while the game leaves the room (snes/README.md, "Quick response") */
+	quick_ = clampi(pl.get_int("quick_response", 0), 0, 2);       /* Off by default; opt-in in Settings */
 }
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -769,6 +769,11 @@ StartResult SnesPlayer::start(int argc, char **argv, const std::string &root, bo
 	settings_load();
 	apply_overrides();
 	look_apply(0);   // eff_ from ps_ (a fixed Light look has the blends off from the start)
+	{
+		pk::PaceConfig pc = pacer_.config();
+		pc.budget_us = (snes_host_is_pal() && !pal_fast()) ? 20000u : 16683u;
+		pacer_.configure(pc);
+	}
 	pacer_.set_enabled(steady_);
 	store_ = new ProfileStore(root, "snes", game_);
 	store_->load_effective(model_snes(), req_.enter_is_cross, profile_);
@@ -1426,7 +1431,16 @@ void SnesPlayer::on_change(int row, int v)
 	case ROW_SCALER: ps_.scaler = clampi(v, 0, SCALER_CHOICES - 1); g_changed |= CH_SCALER; qsync_ = true; break;     /* no row any more: the launch file and the tests */
 	case ROW_STEADY: steady_ = v != 0; pacer_.set_enabled(steady_); if (!steady_) look_pace_reset(); break;
 	case ROW_HANDOFF: handoff_ = v != 0; break;
-	case ROW_PALSPEED: pal_mode_ = pk::pal_mode_of(v); ahead_.set_frame_us(snes_host_is_pal() && !pal_fast() ? 20000u : 16683u); break;
+	case ROW_PALSPEED: {
+		pal_mode_ = pk::pal_mode_of(v);
+		const bool pal50 = snes_host_is_pal() && !pal_fast();
+		ahead_.set_frame_us(pal50 ? 20000u : 16683u);
+		pk::PaceConfig pc = pacer_.config();
+		pc.budget_us = pal50 ? 20000u : 16683u;
+		pacer_.configure(pc);
+		pacer_.reset(PACE_FULL);
+		break;
+	}
 	case ROW_QUICK: set_quick(v); break;
 	case ROW_LOOK: look_mode_ = clampi(v, 0, 2); qsync_ = true; break;       /* no row any more: the launch file and the tests */
 	case ROW_SPD_FF: ff_speed_ = clampi(v, 0, FFSPD_COUNT - 1); speed_.apply(speed_settings()); break;
@@ -1804,15 +1818,19 @@ void SnesPlayer::look_second(const LookSecond &s0, uint32_t filter_max_us)
 	const int need_miss = (s.refreshes + 9) / 10;       /* 10% (LookConfig::bad_miss) */
 	/* steady pacing needs recover_ms (3 s) below recover_pct (80%) to leave half mode; if half mode persists
 	 * past that with frames still over recover_pct, pacing is trapped at 30 Hz and the look must ease */
-	const bool pace_blocked = half && ((pace_half_secs_ >= 4 && over_rec > 0) || (pace_half_secs_ >= 6 && look_over_rec_prev_ > 0));
+	const bool pal50 = snes_host_is_pal() && !pal_fast();
+	const bool pal_sm = pal50 && pal_smooth() && !linked() && !half && !(s.parallel && wide_active());
+	const uint32_t draw_budget_us = (pal50 && !pal_sm) ? 20000u : 16683u;
+	float peak_f = (s.filter > 0.f && filter_max_us > 0) ? (float) filter_max_us / (float) draw_budget_us : 0.f;
+	if (peak_f > 1.20f) peak_f = 1.20f;
+	const bool scaler_active = look_mode_ != 2 && pic_scaler_effective(&eff_, 1, eff_.tier_steps) != SCALER_OFF;
+	const bool pace_blocked = half && ((scaler_active && pace_half_secs_ >= 2 && over_rec > 0) || (pace_half_secs_ >= 4 && over_rec > 0) || (pace_half_secs_ >= 2 && s.missed > 0) || (pace_half_secs_ >= 2 && peak_f >= 1.15f));
 	if (pace_blocked && s.missed < need_miss) s.missed = need_miss;
-	if (s.filter > 0.f && filter_max_us > 0 && (pace_blocked || s.missed >= need_miss)) {
+	if (peak_f > s.filter && (pace_blocked || s.missed >= need_miss)) {
 		/* high-variance scalers (ScaleCache) can average under 80% while peak frames stall the handoff
 		 * gate or block pacing recovery: report the blocking scaler peak (capped) so LookGovernor's
 		 * learned saving prevents flapping back up */
-		float peak_f = (float) filter_max_us / (float) pacer_.config().budget_us;
-		if (peak_f > 1.20f) peak_f = 1.20f;
-		if (peak_f > s.filter) s.filter = peak_f;
+		s.filter = peak_f;
 	}
 	look_over_rec_prev_ = over_rec;
 	look_bad_ = pk::LookGovernor::load_of(s) >= look_.config().bad_load || (s.refreshes > 0 && s.missed >= need_miss);

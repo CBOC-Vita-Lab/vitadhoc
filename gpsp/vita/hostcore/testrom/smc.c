@@ -25,9 +25,10 @@
  *     elsewhere -- after which the new bytes must run (kept code is only
  *     revived when its source is unchanged)
  *  5  DMA3 copies a new routine over the old one
- *  6  the store rewrites the instruction right after itself (gpSP: the new
- *     one runs; the hardware's prefetch would run the old one)
- *  7  the store rewrites an instruction later in its own block
+ *  6  the store rewrites the instruction right after itself (ARM7TDMI 3-stage
+ *     pipeline prefetch: the prefetched old instruction runs on this pass)
+ *  7  the store rewrites an instruction 2 words ahead (prefetched old runs
+ *     on this pass; subsequent call runs the new instruction)
  *  8  a block's direct successor (linked) is rewritten; the predecessor is
  *     not and must reach the new successor
  *  9  the predecessor is rewritten, the successor not
@@ -215,21 +216,21 @@ int main(void)
    v = v * 100 + call_arm(IW(0x700), 0);
    result(5, v, 955);
 
-   /* 6: the store rewrites the next instruction */
+   /* 6: the store rewrites the next instruction (ARM7TDMI Decode stage) */
    wr32(IW(0x800), A_STR_R1_R2);
    wr32(IW(0x804), A_MOV_R0(1));
    wr32(IW(0x808), A_BX_LR);
    v = call3(IW(0x800), 0, A_MOV_R0(2), IW(0x804));
-   result(6, v, 2);
+   result(6, v, 1);
 
-   /* 7: the store rewrites an instruction later in its own block */
+   /* 7: the store rewrites an instruction 2 words ahead (ARM7TDMI Fetch stage) */
    wr32(IW(0x900), A_STR_R1_R2);
    wr32(IW(0x904), A_MOV_R0(1));
    wr32(IW(0x908), A_ADD_R0(0));
    wr32(IW(0x90C), A_BX_LR);
    v = call3(IW(0x900), 0, A_ADD_R0(5), IW(0x908));
-   v = v * 10 + call_arm(IW(0x904), 0);       /* the new form again: 6 */
-   result(7, v, 66);
+   v = v * 10 + call_arm(IW(0x904), 0);       /* the new form on next call: 6 */
+   result(7, v, 16);
 
    /* 8: the linked successor is rewritten */
    wr32(IW(0xA00), A_MOV_R0(1));

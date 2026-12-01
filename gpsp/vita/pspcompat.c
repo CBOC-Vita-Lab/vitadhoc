@@ -691,12 +691,18 @@ static int pc_io_dread_raw(pc_uid d, pc_dirent *ent)
    rc = sceIoDread(d, &e);
    if (rc > 0 && ent)
    {
-      /* Type and size only: the scan reads nothing else, and converting
-       * three time stamps per ROM would be three RTC calls for nothing. */
+      /* Type, size, and raw UTC mtime fields: rommeta_v1.bin uses the raw UTC
+       * fields as its mtime invalidation key, avoiding RTC syscalls per entry. */
       memset(ent, 0, sizeof(*ent));
       ent->d_stat.st_mode = (unsigned)e.d_stat.st_mode;
       ent->d_stat.st_attr = e.d_stat.st_attr;
       ent->d_stat.st_size = (long long)e.d_stat.st_size;
+      ent->d_stat.sce_st_mtime.year = e.d_stat.st_mtime.year;
+      ent->d_stat.sce_st_mtime.month = e.d_stat.st_mtime.month;
+      ent->d_stat.sce_st_mtime.day = e.d_stat.st_mtime.day;
+      ent->d_stat.sce_st_mtime.hour = e.d_stat.st_mtime.hour;
+      ent->d_stat.sce_st_mtime.minute = e.d_stat.st_mtime.minute;
+      ent->d_stat.sce_st_mtime.second = e.d_stat.st_mtime.second;
       snprintf(ent->d_name, sizeof(ent->d_name), "%s", e.d_name);
    }
    return rc;

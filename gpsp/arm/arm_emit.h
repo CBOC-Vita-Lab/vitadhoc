@@ -1629,9 +1629,24 @@ static void trace_instruction(u32 pc, u32 mode)
   arm_access_memory_##adjust_op(imm, direction)                               \
 
 
+#define arm_access_memory_sync_store()                                        \
+  if ((pc >> 24) == 3 && (condition & 0x0F) == 0x0E)                          \
+  {                                                                           \
+    generate_cycle_update();                                                  \
+  }
+
+#define arm_access_memory_sync_load()                                         \
+  if ((pc >> 24) == 3 && (condition & 0x0F) == 0x0E && cycle_count > 1)       \
+  {                                                                           \
+    cycle_count -= 1;                                                         \
+    generate_cycle_update();                                                  \
+    cycle_count = 1;                                                          \
+  }
+
 #define arm_access_memory(access_type, direction, adjust_op, mem_type,        \
  offset_type)                                                                 \
 {                                                                             \
+  arm_access_memory_sync_##access_type();                                     \
   arm_data_trans_##offset_type(adjust_op, direction);                         \
   arm_access_memory_##access_type(mem_type);                                  \
 }                                                                             \
@@ -2383,9 +2398,11 @@ do {                                                                          \
   generate_branch_filler(condition, backpatch_address)                        \
 
 #define arm_b()                                                               \
+  if ((pc >> 24) == 3) cycle_count += 2;                                      \
   generate_branch(arm)                                                        \
 
 #define arm_bl()                                                              \
+  if ((pc >> 24) == 3) cycle_count += 2;                                      \
   generate_update_pc((pc + 4));                                               \
   arm_generate_store_reg(reg_a0, REG_LR);                                     \
   generate_branch(arm)                                                        \
@@ -2570,6 +2587,10 @@ void init_emitter(bool must_swap) {
   ARM_TST_REG_IMM8(0, reg_a2, 0x20);
   arm_generate_store_reg(reg_a1, 3 /* r3 */);
   ARM_MOV_REG_REG_COND(0, reg_x3, reg_a1, ARMCOND_NE);
+
+  // Update open-bus latch on SWI exit to match real GBA BIOS / execute_swi_builder
+  arm_load_imm_32bit(reg_a2, 0xe3a02004);
+  ARM_STR_IMM(0, reg_a2, reg_base, REG_BUS_VALUE * 4);
 
   // Return and continue regular emulation
   generate_restore_flags();

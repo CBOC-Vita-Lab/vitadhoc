@@ -1867,6 +1867,8 @@ u32 execute_store_cpsr_body(u32 _cpsr, u32 address, u32 store_mask)
   aa64_emit_mov(reg_r0, reg_r3);                                              \
   aa64_emit_cmpi(reg_r3, 0);                                                  \
   aa64_emit_csneg(reg_r3, reg_r3, reg_r3, ccode_ge);                          \
+  generate_load_imm(reg_temp, 0xe3a02004);                                    \
+  aa64_emit_str(reg_temp, reg_base, REG_BUS_VALUE);                           \
 
 #define arm_hle_div_arm(cpu_mode)                                             \
   aa64_emit_sdiv(reg_r3, reg_r1, reg_r0);                                     \
@@ -1874,6 +1876,8 @@ u32 execute_store_cpsr_body(u32 _cpsr, u32 address, u32 store_mask)
   aa64_emit_mov(reg_r0, reg_r3);                                              \
   aa64_emit_cmpi(reg_r3, 0);                                                  \
   aa64_emit_csneg(reg_r3, reg_r3, reg_r3, ccode_ge);                          \
+  generate_load_imm(reg_temp, 0xe3a02004);                                    \
+  aa64_emit_str(reg_temp, reg_base, REG_BUS_VALUE);                           \
 
 #define generate_translation_gate(type)                                       \
   generate_load_pc(reg_a0, pc);                                               \

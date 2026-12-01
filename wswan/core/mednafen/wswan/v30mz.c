@@ -1533,7 +1533,7 @@ void v30mz_execute(int cycles)
    while(v30mz_ICount > 0) 
    {
 
-      if(__builtin_expect(ws_irq_pending, 0))
+      if(__builtin_expect(ws_irq_pending && I.IF, 0))
          WSwan_InterruptCheck();
 
       DoOP(FETCHOP);

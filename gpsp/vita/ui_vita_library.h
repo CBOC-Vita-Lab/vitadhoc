@@ -221,13 +221,21 @@ static void lib_playlists_read(void)
 {
    static char dirs[8][PSP_FILE_PATH_CAP];
    static char names[128][64];
-   int nd = lib_playlist_dirs(dirs, 8), d;
+   int nd, d;
+   if (g_scan_stop)
+      return;
+   nd = lib_playlist_dirs(dirs, 8);
    fe_lpl_clear(&g_lpl);
+   if (!g_scan_active)
+      pspcompat_pad_scan_cancel_begin();
    for (d = 0; d < nd; d++)
    {
-      SceUID fd = sceIoDopen(dirs[d]);
+      SceUID fd;
       SceIoDirent ent;
       int nn = 0, i;
+      if (scan_cancel_check())
+         break;
+      fd = sceIoDopen(dirs[d]);
       if (fd < 0)
          continue;
       memset(&ent, 0, sizeof(ent));
@@ -240,14 +248,20 @@ static void lib_playlists_read(void)
              !strcasecmp(ent.d_name + nl - 4, ".lpl"))
             snprintf(names[nn++], sizeof(names[0]), "%s", ent.d_name);
          memset(&ent, 0, sizeof(ent));
+         if (scan_cancel_check())
+            break;
       }
       sceIoDclose(fd);
+      if (g_scan_stop)
+         break;
       qsort(names, (size_t)nn, sizeof(names[0]), lib_name_cmp);
       for (i = 0; i < nn && g_lpl.nlist < FE_LPL_MAX; i++)
       {
          char path[PSP_FILE_PATH_CAP], stem[64];
          unsigned k;
          int dup = 0, rc;
+         if (scan_cancel_check())
+            break;
          snprintf(stem, sizeof(stem), "%s", names[i]);
          stem[strlen(stem) - 4] = '\0';
          if (lib_skip_playlist_name(stem))
@@ -267,6 +281,14 @@ static void lib_playlists_read(void)
             g_lpl.nlist--;
          fe_evt("playlist_load file=%s items=%d", names[i], rc);
       }
+      if (g_scan_stop)
+         break;
+   }
+   if (g_scan_stop)
+   {
+      fe_evt("playlists_read stopped=%d n=%u items=%u", g_scan_stop,
+             g_lpl.nlist, g_lpl.nitem);
+      return;
    }
    g_lpl_read = 1;
    fe_evt("playlists_read n=%u items=%u", g_lpl.nlist, g_lpl.nitem);

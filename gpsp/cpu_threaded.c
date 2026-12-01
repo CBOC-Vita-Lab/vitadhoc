@@ -8843,6 +8843,69 @@ void flush_translation_cache_ram_smc(void)
   DRPROF_ZONE_LEAVE(DRZ_FLUSH);
 }
 
+/* Pure ARMv4T ALU instruction that cannot branch, write PC/CPSR, or touch memory. */
+static inline int is_safe_prefetch_alu(u32 op)
+{
+  return ((op >> 26) & 3) == 0 &&
+         (op & 0x02000090u) != 0x00000090u && /* no LDRH/STRH/LDRSB/LDRSH/SWP/MUL */
+         (op & 0x01900000u) != 0x01000000u && /* no MRS/MSR/BX/misc */
+         ((op >> 12) & 0xF) != 15;            /* no write to PC */
+}
+
+static inline u32 smc_ram_read32(u32 region, u32 off)
+{
+  return (region == 3)
+    ? readaddress32(&iwram[0x8000], off)
+    : readaddress32(ewram, off);
+}
+
+/* Flush the RAM translation cache after a code-modifying store.
+ * Returns 1 when a single-transfer ARM store landed strictly inside the
+ * ARM7TDMI's 3-stage pipeline prefetch window (next_pc or next_pc + 4 in ARM
+ * mode), both the overwritten prefetched instruction (old_op) and any
+ * intervening instruction are pure ALU ops, and they are followed immediately
+ * by an unconditional BX Rm (Rm != PC), so executing the prefetched pipeline
+ * instructions before exiting via block_lookup_address_dual is hardware-exact
+ * and cannot hit stale branches or wiped RAM metadata. */
+u32 function_cc smc_write_flush(u32 write_addr, u32 old_op)
+{
+  flush_translation_cache_ram_smc();
+  if (!(reg[REG_CPSR] & 0x20) && is_safe_prefetch_alu(old_op))
+  {
+    u32 next_pc = reg[REG_PC];
+    u32 region = next_pc >> 24;
+    if ((region == 2 || region == 3) && (write_addr >> 24) == region)
+    {
+      u32 mask = (region == 3) ? 0x7FFCu : 0x3FFFCu;
+      u32 next_off = next_pc & mask;
+      u32 write_off = write_addr & mask;
+      if (next_off >= 4)
+      {
+        u32 store_op = smc_ram_read32(region, next_off - 4);
+        /* Reject STM (earlier words could have overwritten next_pc before trapping). */
+        if ((store_op & 0x0E100000u) != 0x08000000u)
+        {
+          if (write_off == next_off && next_off + 4 <= mask)
+          {
+            u32 exit_op = smc_ram_read32(region, next_off + 4);
+            if ((exit_op & 0xFFFFFFF0u) == 0xE12FFF10u && (exit_op & 0xFu) != 15u)
+              return 1;
+          }
+          else if (next_off + 8 <= mask && write_off == next_off + 4)
+          {
+            u32 mid_op = smc_ram_read32(region, next_off);
+            u32 exit_op = smc_ram_read32(region, next_off + 8);
+            if (is_safe_prefetch_alu(mid_op) &&
+                (exit_op & 0xFFFFFFF0u) == 0xE12FFF10u && (exit_op & 0xFu) != 15u)
+              return 1;
+          }
+        }
+      }
+    }
+  }
+  return 0;
+}
+
 void flush_translation_cache_ram_dma(void)
 {
   flush_ram_dma++;

@@ -400,9 +400,11 @@ defsymbl(execute_load_##load_type)                                           ;\
   br x3                                                                      ;\
                                                                              ;\
 ld_bios_##load_type:                      /* BIOS area, need to verify PC  */;\
-  lsr w3, w1, #24                         /* Are we running the BIOS       */;\
+  lsr w3, w1, #14                         /* Are we running the BIOS       */;\
   cbnz w3, ld_slow_##load_type                                               ;\
-  and w0, w0, #(0x7fff)                   /* BIOS only 16 KB               */;\
+  lsr w3, w0, #14                         /* BIOS is only 16 KB            */;\
+  cbnz w3, ld_slow_##load_type                                               ;\
+  and w0, w0, #(0x3fff)                   /* BIOS only 16 KB               */;\
   add x3, reg_base, #(RDMAP_OFF)                                             ;\
   ldr x3, [x3]                            /* x3 = bios mem buffer          */;\
   ldop w0, [x3, x0]                       /* load actual value             */;\
@@ -421,6 +423,14 @@ ld_iwram_##load_type:                     /* IWRAM area                    */;\
   ret                                                                        ;\
                                                                              ;\
 ld_ioram_##load_type:                     /* I/O RAM area                  */;\
+  and w3, w0, #0x00ffffff                                                    ;\
+  cmp w3, #0x10                                                              ;\
+  b.lo 7f                                                                    ;\
+  cmp w3, #0x100                                                             ;\
+  b.lo ld_slow_##load_type                                                   ;\
+  cmp w3, #0x400                                                             ;\
+  b.hs ld_slow_##load_type                                                   ;\
+7:                                                                           ;\
   and w0, w0, #(0x3ff)                                                       ;\
   add x3, reg_base, #(IOREG_OFF)                                             ;\
   ldop w0, [x3, x0]                                                          ;\
@@ -492,7 +502,9 @@ ld_slow_aligned_u32:                      // Slow C path for multiple loads
   load_registers()
   ret
 ld_bios_aligned_u32:
-  and w0, w0, #(0x7fff)                   // Do not verify PC on purpose
+  lsr w3, w0, #14
+  cbnz w3, ld_slow_aligned_u32
+  and w0, w0, #(0x3fff)                   // Do not verify PC on purpose
   add x3, reg_base, #(RDMAP_OFF)
   ldr x3, [x3]
   ldr w0, [x3, x0]
@@ -510,6 +522,21 @@ execute_load_builder(u32,   ldr, 3, 4, read_memory32)
 #define store_align_8()            and w1, w1, #0xff
 #define store_align_16()           and w1, w1, #0xffff; bic w0, w0, #1
 #define store_align_32()           bic w0, w0, #3
+
+// 8-bit writes to OBJ VRAM are ignored on GBA hardware (>= 0x10000 in modes 0-2,
+// >= 0x14000 in bitmap modes 3-5 per REG_DISPCNT & 7).
+#define vram_guard_8()                                                       ;\
+  add x3, reg_base, #IOREG_OFF                                               ;\
+  ldrh w3, [x3]                           /* w3 = REG_DISPCNT              */;\
+  and w3, w3, #7                          /* w3 = BG mode (0..7)           */;\
+  cmp w3, #3                              /* bitmap modes 3..5?            */;\
+  mov w4, #0x10000                                                           ;\
+  add w3, w4, #0x4000                                                        ;\
+  csel w3, w3, w4, hs                     /* OBJ VRAM start: 14000 or 10000*/;\
+  cmp w0, w3                              /* offset >= OBJ VRAM start?     */;\
+  b.hs 9f                                 /* yes -> ignore 8-bit OBJ write */
+#define vram_guard_16()
+#define vram_guard_32()
 
 // For byte-accesses on 16 bit buses
 #define dup8(reg)  bfi reg, reg, #8, #24    // Duplicates byte to u16
@@ -570,8 +597,10 @@ ext_store_vram_u##store_type##_safe:                                         ;\
   sub w3, w0, #0x8000                     /* Mirrored addr for last bank   */;\
   cmp w0, #0x18000                        /* Check if exceeds 96KB         */;\
   csel w0, w3, w0, cs                     /* If it does, pick the mirror   */;\
+  vram_guard_##store_type()                                                  ;\
   add x3, reg_base, #VRAM_OFF             /* x3 = ewram base               */;\
   str_op16 w1, [x0, x3]                   /* store data                    */;\
+9:                                                                           ;\
   ret                                     /* return                        */;\
                                                                              ;\
 ext_store_oam_ram_u##store_type:                                             ;\
@@ -606,7 +635,7 @@ ext_store_ioreg_u##store_type:                                               ;\
 ext_store_ignore:
   ret                                     // return
 
-#define store_lookup_table(store_type)                                       ;\
+#define store_lookup_table(store_type, oam_fn)                               ;\
   .quad ext_store_ignore                  /* 0x00: BIOS, ignore            */;\
   .quad ext_store_ignore                  /* 0x01: ignore                  */;\
   .quad ext_store_ewram_u##store_type     /* 0x02: ewram                   */;\
@@ -614,7 +643,7 @@ ext_store_ignore:
   .quad ext_store_ioreg_u##store_type     /* 0x04: I/O regs                */;\
   .quad ext_store_palette_u##store_type   /* 0x05: palette RAM             */;\
   .quad ext_store_vram_u##store_type      /* 0x06: vram                    */;\
-  .quad ext_store_oam_ram_u##store_type   /* 0x07: oam ram                 */;\
+  .quad oam_fn                            /* 0x07: oam ram                 */;\
   .quad ext_store_u##store_type           /* 0x08: gamepak: ignore         */;\
   .quad ext_store_u##store_type           /* 0x09: gamepak: ignore         */;\
   .quad ext_store_u##store_type           /* 0x0A: gamepak: ignore         */;\
@@ -730,10 +759,10 @@ defsymbl(ldst_handler_functions)
   load_lookup_table(s16, s16)
   load_lookup_table(u32, u32)
   load_lookup_table(u32, aligned_u32)
-  store_lookup_table(8)
-  store_lookup_table(16)
-  store_lookup_table(32)
-  store_lookup_table(32_safe)
+  store_lookup_table(8,       ext_store_ignore)
+  store_lookup_table(16,      ext_store_oam_ram_u16)
+  store_lookup_table(32,      ext_store_oam_ram_u32)
+  store_lookup_table(32_safe, ext_store_oam_ram_u32_safe)
 
 .bss
 .align 4

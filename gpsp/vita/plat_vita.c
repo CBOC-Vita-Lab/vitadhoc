@@ -388,7 +388,7 @@ unsigned plat_arm_mhz_measured(void)
    {
       unsigned i = n;
       const uint64_t t0 = sceKernelGetProcessTimeWide();
-      __asm__ volatile("1: subs %0, %0, #1\n\tbne 1b" : "+r"(i) : : "cc");
+      __asm__ volatile(".balign 8\n1: subs %0, %0, #1\n\tbne 1b" : "+r"(i) : : "cc");
       {
          const uint64_t dt = sceKernelGetProcessTimeWide() - t0;
          if (dt && dt < best)

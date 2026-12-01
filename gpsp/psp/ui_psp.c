@@ -3691,8 +3691,8 @@ static void settings_adjust(int id, int dir)
       break;
    case SET_QUICK:
    {
-      /* Off / Auto / On; a setting never chosen shows (and starts from) Auto */
-      const int cur = g_pcfg.quick_response < 0 ? 1 : g_pcfg.quick_response;
+      /* Off / Auto / On; an unset setting starts from this console's default */
+      const int cur = g_pcfg.quick_response < 0 ? app_quick_default(pcfg_display_console()) : g_pcfg.quick_response;
       g_pcfg.quick_response = (cur + 3 + (dir < 0 ? -1 : 1)) % 3;
       app_quick_options();
       fe_evt("quick_setting mode=%d", g_pcfg.quick_response);
@@ -5399,7 +5399,7 @@ static ui_action screen_settings_page(unsigned edges)
          break;
       case SET_QUICK:
       {
-         const int q = g_pcfg.quick_response < 0 ? 1 : g_pcfg.quick_response;
+         const int q = g_pcfg.quick_response < 0 ? app_quick_default(pcfg_display_console()) : g_pcfg.quick_response;
          set_item(y, g_cursor == i, 1, tr(set_rows[i].label),
                   q == 0 ? tr("settings.value.off") : q == 1 ? tr("settings.value.auto") : tr("settings.value.on"));
          break;
@@ -8943,6 +8943,10 @@ static int            g_browser_recent;         /* 1 = the Recent tab     */
 static int            g_swap_to = -1;           /* a tab asked for by touch */
 static unsigned short g_order_idx[BROWSER_MAX];
 static int            g_order_n, g_order_on, g_recent_n;
+static int            g_scan_active;
+static int            g_scan_stop;
+static void           scan_ui_tick(void);
+static int            scan_cancel_check(void);
 #include "ui_vita_library.h"   /* collections, playlists, the automatic views */
 #endif
 
@@ -10111,9 +10115,296 @@ static void scan_ui_tick(void)
       return;
    scan_ui_frame();
 }
+
+static int scan_cancel_check(void)
+{
+   scan_ui_tick();
+   if (!g_scan_stop && pspcompat_pad_scan_cancel())
+      g_scan_stop = 1;
+   return g_scan_stop;
+}
 #endif
 
 #ifdef VITA
+/* Persistent ROM classification cache (<data_root>/cache/rommeta_v1.bin):
+ * keeps archive console detection (.zip/.7z), Game Boy header kind (.gb/.gbc),
+ * Mega Drive .bin/.md validation, and .m3u disc-list classification across cold
+ * boots and external-player returns so slow uma0: cards avoid re-opening every
+ * ROM on every startup. Keyed by 64-bit FNV-1a(full path) + size + mtime. */
+#define ROMMETA_MAGIC   0x314D5256u /* "VRM1" */
+#define ROMMETA_VERSION 1u
+#define ROMMETA_CAP     16384u
+
+enum {
+   ROMMETA_F_ZIPC = 1u << 0,
+   ROMMETA_F_GB   = 1u << 1,
+   ROMMETA_F_BIN  = 1u << 2,
+   ROMMETA_F_M3U  = 1u << 3
+};
+#define ROMMETA_FLAG_SEEN 0x80u /* in-memory only: visited during the current clean scan */
+
+typedef struct {
+   uint64_t path_hash;
+   uint32_t size;
+   uint32_t mtime_sig;
+   int8_t   zipc;
+   int8_t   gb_kind;
+   int8_t   bin_ok;
+   uint8_t  flags;
+} rommeta_ent;
+
+typedef struct {
+   uint32_t magic;
+   uint32_t version;
+   uint32_t count;
+   uint32_t reserved;
+} rommeta_hdr;
+
+static rommeta_ent *g_rommeta;
+static unsigned     g_rommeta_n;
+static int          g_rommeta_dirty;
+static unsigned     g_rommeta_hits;
+static unsigned     g_rommeta_misses;
+
+static uint64_t rommeta_hash_path(const char *s)
+{
+   uint64_t h = 14695981039346656037ULL;
+   while (*s)
+   {
+      h ^= (unsigned char)*s++;
+      h *= 1099511628211ULL;
+   }
+   return h ? h : 1ULL;
+}
+
+static uint32_t rommeta_pack_mtime(const ScePspDateTime *dt)
+{
+   if (!dt)
+      return 0;
+   return ((uint32_t)(dt->year & 0x3Fu) << 26) |
+          ((uint32_t)(dt->month & 0x0Fu) << 22) |
+          ((uint32_t)(dt->day & 0x1Fu) << 17) |
+          ((uint32_t)(dt->hour & 0x1Fu) << 12) |
+          ((uint32_t)(dt->minute & 0x3Fu) << 6) |
+          ((uint32_t)(dt->second & 0x3Fu));
+}
+
+static rommeta_ent *rommeta_find(uint64_t h, uint32_t size, uint32_t mtime_sig)
+{
+   size_t idx, probe;
+   if (!g_rommeta)
+      return NULL;
+   idx = (size_t)(h & (ROMMETA_CAP - 1u));
+   for (probe = 0; probe < ROMMETA_CAP; probe++)
+   {
+      rommeta_ent *e = &g_rommeta[(idx + probe) & (ROMMETA_CAP - 1u)];
+      if (e->path_hash == 0)
+         return NULL;
+      if (e->path_hash == h && e->size == size && e->mtime_sig == mtime_sig)
+      {
+         e->flags |= ROMMETA_FLAG_SEEN;
+         return e;
+      }
+   }
+   return NULL;
+}
+
+static rommeta_ent *rommeta_upsert(uint64_t h, uint32_t size, uint32_t mtime_sig)
+{
+   size_t idx, probe;
+   if (!g_rommeta)
+      return NULL;
+   idx = (size_t)(h & (ROMMETA_CAP - 1u));
+   for (probe = 0; probe < ROMMETA_CAP; probe++)
+   {
+      rommeta_ent *e = &g_rommeta[(idx + probe) & (ROMMETA_CAP - 1u)];
+      if (e->path_hash == 0)
+      {
+         if (g_rommeta_n >= (ROMMETA_CAP * 3u) / 4u)
+            return NULL;
+         e->path_hash = h;
+         e->size = size;
+         e->mtime_sig = mtime_sig;
+         e->zipc = -1;
+         e->gb_kind = 0;
+         e->bin_ok = 0;
+         e->flags = ROMMETA_FLAG_SEEN;
+         g_rommeta_n++;
+         g_rommeta_dirty = 1;
+         return e;
+      }
+      if (e->path_hash == h)
+      {
+         if (e->size != size || e->mtime_sig != mtime_sig)
+         {
+            e->size = size;
+            e->mtime_sig = mtime_sig;
+            e->zipc = -1;
+            e->gb_kind = 0;
+            e->bin_ok = 0;
+            e->flags = 0;
+            g_rommeta_dirty = 1;
+         }
+         e->flags |= ROMMETA_FLAG_SEEN;
+         return e;
+      }
+   }
+   return NULL;
+}
+
+static int rommeta_path(char *out, size_t cap, const char *leaf)
+{
+   extern char g_dir_base[];
+   int n = snprintf(out, cap, "%s/cache/%s", g_dir_base, leaf);
+   return n > 0 && (size_t)n < cap ? 0 : -1;
+}
+
+static void rommeta_free(void)
+{
+   free(g_rommeta);
+   g_rommeta = NULL;
+   g_rommeta_n = 0;
+   g_rommeta_dirty = 0;
+}
+
+static void rommeta_load(void)
+{
+   char path[PSP_FILE_PATH_CAP];
+   FILE *f = NULL;
+   rommeta_hdr hdr;
+   rommeta_ent buf[256];
+   uint32_t left;
+
+   rommeta_free();
+   g_rommeta_hits = 0;
+   g_rommeta_misses = 0;
+   g_rommeta = (rommeta_ent *)calloc(ROMMETA_CAP, sizeof(*g_rommeta));
+   if (!g_rommeta)
+      return;
+   if (rommeta_path(path, sizeof(path), "rommeta_v1.bin") == 0)
+      f = fopen(path, "rb");
+   if (!f && rommeta_path(path, sizeof(path), "rommeta_v1.old") == 0)
+      f = fopen(path, "rb");
+   if (!f)
+      return;
+   if (fread(&hdr, sizeof(hdr), 1, f) != 1 ||
+       hdr.magic != ROMMETA_MAGIC ||
+       hdr.version != ROMMETA_VERSION ||
+       hdr.count > (ROMMETA_CAP * 3u) / 4u)
+   {
+      fclose(f);
+      return;
+   }
+   left = hdr.count;
+   while (left > 0)
+   {
+      size_t chunk = left > 256u ? 256u : (size_t)left;
+      size_t i;
+      if (fread(buf, sizeof(buf[0]), chunk, f) != chunk)
+      {
+         memset(g_rommeta, 0, ROMMETA_CAP * sizeof(*g_rommeta));
+         g_rommeta_n = 0;
+         fclose(f);
+         return;
+      }
+      for (i = 0; i < chunk; i++)
+      {
+         if (buf[i].path_hash != 0)
+         {
+            rommeta_ent *dst = rommeta_upsert(buf[i].path_hash,
+                                              buf[i].size,
+                                              buf[i].mtime_sig);
+            if (dst)
+            {
+               *dst = buf[i];
+               dst->flags &= (uint8_t)~ROMMETA_FLAG_SEEN;
+            }
+         }
+      }
+      left -= (uint32_t)chunk;
+   }
+   g_rommeta_dirty = 0;
+   fclose(f);
+}
+
+static void rommeta_save(void)
+{
+   extern char g_dir_base[];
+   char dir[PSP_FILE_PATH_CAP], tmp[PSP_FILE_PATH_CAP],
+        path[PSP_FILE_PATH_CAP], old[PSP_FILE_PATH_CAP];
+   rommeta_ent buf[256];
+   rommeta_hdr hdr;
+   SceIoStat st;
+   FILE *f;
+   size_t i, nb = 0;
+   unsigned seen_n = 0;
+   int rc = 0, had = 0;
+
+   if (!g_rommeta || g_scan_stop || g_rom_scan_io_errors)
+      return;
+   for (i = 0; i < ROMMETA_CAP; i++)
+   {
+      if (g_rommeta[i].path_hash != 0 && (g_rommeta[i].flags & ROMMETA_FLAG_SEEN))
+         seen_n++;
+   }
+   if (!g_rommeta_dirty && seen_n == g_rommeta_n)
+      return;
+   if (snprintf(dir, sizeof(dir), "%s/cache", g_dir_base) >= (int)sizeof(dir) ||
+       rommeta_path(tmp, sizeof(tmp), "rommeta_v1.tmp") != 0 ||
+       rommeta_path(path, sizeof(path), "rommeta_v1.bin") != 0 ||
+       rommeta_path(old, sizeof(old), "rommeta_v1.old") != 0)
+      return;
+   sceIoMkdir(dir, 0777);
+   f = fopen(tmp, "wb");
+   if (!f)
+      return;
+   hdr.magic = ROMMETA_MAGIC;
+   hdr.version = ROMMETA_VERSION;
+   hdr.count = seen_n;
+   hdr.reserved = 0;
+   if (fwrite(&hdr, sizeof(hdr), 1, f) != 1)
+      rc = -1;
+   for (i = 0; rc == 0 && i < ROMMETA_CAP; i++)
+   {
+      rommeta_ent ent;
+      if (g_rommeta[i].path_hash == 0 || !(g_rommeta[i].flags & ROMMETA_FLAG_SEEN))
+         continue;
+      ent = g_rommeta[i];
+      ent.flags &= (uint8_t)~ROMMETA_FLAG_SEEN;
+      buf[nb++] = ent;
+      if (nb == 256u)
+      {
+         if (fwrite(buf, sizeof(buf[0]), nb, f) != nb)
+            rc = -1;
+         nb = 0;
+      }
+   }
+   if (rc == 0 && nb > 0 && fwrite(buf, sizeof(buf[0]), nb, f) != nb)
+      rc = -1;
+   if (fclose(f) != 0)
+      rc = -1;
+   had = sceIoGetstat(path, &st) >= 0;
+   if (rc == 0 && had)
+   {
+      sceIoRemove(old);
+      if (sceIoRename(path, old) < 0)
+         rc = -1;
+   }
+   if (rc == 0 && sceIoRename(tmp, path) < 0)
+   {
+      rc = -1;
+      if (had)
+         sceIoRename(old, path);
+   }
+   if (rc == 0 && had)
+      sceIoRemove(old);
+   if (rc != 0)
+      sceIoRemove(tmp);
+   else
+      g_rommeta_dirty = 0;
+   fe_evt("rommeta_save entries=%u rc=%d", seen_n, rc);
+}
+
 /* 2.0: a name ending ".bin" is a Genesis game only when the file's bytes say
  * so (SEGA at 0x100 or an SMD header): rom_bin_ok asks the app.  A ".md" is asked too: a README.md is not a game. */
 static int ui_name_is_bin(const char *nm)
@@ -10121,11 +10412,37 @@ static int ui_name_is_bin(const char *nm)
    size_t n = strlen(nm);
    return n > 3 && (!strcasecmp(nm + n - 4, ".bin") || !strcasecmp(nm + n - 3, ".md"));
 }
-static int rom_bin_ok(const char *dir, const char *nm)
+static int rom_bin_ok(const char *dir, const char *nm,
+                      uint32_t ent_size, uint32_t ent_mtime)
 {
    char full[PSP_FILE_PATH_CAP];
    int fl = snprintf(full, sizeof(full), "%s/%s", dir, nm);
-   return fl > 0 && fl < (int)sizeof(full) && ui_host_md_bin_ok(full);
+   uint64_t h;
+   rommeta_ent *me;
+   int ok;
+   if (fl <= 0 || fl >= (int)sizeof(full))
+      return 0;
+   h = rommeta_hash_path(full);
+   me = rommeta_find(h, ent_size, ent_mtime);
+   if (me && (me->flags & ROMMETA_F_BIN))
+   {
+      g_rommeta_hits++;
+      return me->bin_ok != 0;
+   }
+   g_rommeta_misses++;
+   ok = ui_host_md_bin_ok(full) ? 1 : 0;
+   scan_ui_tick();
+   if (!g_scan_stop)
+   {
+      me = rommeta_upsert(h, ent_size, ent_mtime);
+      if (me)
+      {
+         me->bin_ok = (int8_t)ok;
+         me->flags |= ROMMETA_F_BIN;
+         g_rommeta_dirty = 1;
+      }
+   }
+   return ok;
 }
 
 /* A ".gb" or ".gbc" file goes to the Game Boy or Game Boy Color list its
@@ -10133,17 +10450,44 @@ static int rom_bin_ok(const char *dir, const char *nm)
  * the header is read once per file, not once per console asked. */
 static char g_gb_memo[PSP_FILE_PATH_CAP];     /* the file decided last */
 static int  g_gb_memo_kind;
-static int rom_gb_match(const char *dir, const char *nm, fe_console_t c)
+static int rom_gb_match(const char *dir, const char *nm, fe_console_t c,
+                        uint32_t ent_size, uint32_t ent_mtime)
 {
    char full[PSP_FILE_PATH_CAP];
    int fl;
    if (c == FE_CONSOLE_SCD && pk_m3u_is_list(nm))
    {
+      uint64_t h;
+      rommeta_ent *me;
+      int ok;
       /* an .m3u is a Sega CD game only when its lines name discs (not a
        * music playlist or another system's list) */
+      if (!ui_rom_matches_console(nm, c))
+         return 0;
       fl = snprintf(full, sizeof(full), "%s/%s", dir, nm);
-      return ui_rom_matches_console(nm, c) && fl > 0 &&
-             fl < (int)sizeof(full) && pk_m3u_names_discs(full);
+      if (fl <= 0 || fl >= (int)sizeof(full))
+         return 0;
+      h = rommeta_hash_path(full);
+      me = rommeta_find(h, ent_size, ent_mtime);
+      if (me && (me->flags & ROMMETA_F_M3U))
+      {
+         g_rommeta_hits++;
+         return me->bin_ok != 0;
+      }
+      g_rommeta_misses++;
+      ok = pk_m3u_names_discs(full) ? 1 : 0;
+      scan_ui_tick();
+      if (!g_scan_stop)
+      {
+         me = rommeta_upsert(h, ent_size, ent_mtime);
+         if (me)
+         {
+            me->bin_ok = (int8_t)ok;
+            me->flags |= ROMMETA_F_M3U;
+            g_rommeta_dirty = 1;
+         }
+      }
+      return ok;
    }
    if ((c != FE_CONSOLE_GB && c != FE_CONSOLE_GBC) ||
        gbk_ext_kind(nm) == GBK_NONE)
@@ -10153,7 +10497,35 @@ static int rom_gb_match(const char *dir, const char *nm, fe_console_t c)
       return ui_rom_matches_console(nm, c);
    if (strcmp(g_gb_memo, full))
    {
-      g_gb_memo_kind = gbk_decide(full);
+      int ovr = gbk_override_for(full);
+      if (ovr != GBK_NONE)
+         g_gb_memo_kind = ovr;
+      else
+      {
+         uint64_t h = rommeta_hash_path(full);
+         rommeta_ent *me = rommeta_find(h, ent_size, ent_mtime);
+         if (me && (me->flags & ROMMETA_F_GB))
+         {
+            g_rommeta_hits++;
+            g_gb_memo_kind = me->gb_kind;
+         }
+         else
+         {
+            g_rommeta_misses++;
+            g_gb_memo_kind = gbk_decide(full);
+            scan_ui_tick();
+            if (!g_scan_stop)
+            {
+               me = rommeta_upsert(h, ent_size, ent_mtime);
+               if (me)
+               {
+                  me->gb_kind = (int8_t)g_gb_memo_kind;
+                  me->flags |= ROMMETA_F_GB;
+                  g_rommeta_dirty = 1;
+               }
+            }
+         }
+      }
       snprintf(g_gb_memo, sizeof(g_gb_memo), "%s", full);
    }
    return g_gb_memo_kind == (c == FE_CONSOLE_GBC ? GBK_GBC : GBK_GB);
@@ -10178,7 +10550,7 @@ static unsigned m3u_path_hash(const char *path)
    return (unsigned)fe_crc32(0, low, i) | 1u;
 }
 
-static void m3u_add_file(const char *dir, const char *name)
+static int m3u_add_file(const char *dir, const char *name)
 {
    static char list[PK_M3U_MAX_DISCS][PK_M3U_PATH];
    char full[PK_M3U_PATH];
@@ -10188,7 +10560,9 @@ static void m3u_add_file(const char *dir, const char *name)
       int nd = pk_m3u_load(full, list, PK_M3U_MAX_DISCS, NULL, NULL), i;
       for (i = 0; i < nd && g_m3u_hide_n < M3U_HIDE_MAX; i++)
          g_m3u_hide[g_m3u_hide_n++] = m3u_path_hash(list[i]);
+      return nd;
    }
+   return 0;
 }
 
 static int m3u_hidden(const char *dir, const char *name)
@@ -10295,6 +10669,8 @@ static void rom_scan_dir(const char *rel, int depth, int *n,
       int is_dir = (ent.d_stat.st_mode & 0x1000) != 0 ||
                    (ent.d_stat.st_attr & 0x0010) != 0;
 #ifdef VITA
+      uint32_t ent_size = (uint32_t)ent.d_stat.st_size;
+      uint32_t ent_mtime = rommeta_pack_mtime(&ent.d_stat.sce_st_mtime);
       if (!is_dir)
       {
          /* a battery file: remembered for rom_has_sav */
@@ -10305,7 +10681,42 @@ static void rom_scan_dir(const char *rel, int depth, int *n,
             g_savset_full = 1;   /* full: no answers from it, stat instead */
          if ((console == FE_CONSOLE_SCD || g_side[FE_CONSOLE_SCD].on) &&
              ent.d_name[0] != '.' && pk_m3u_is_list(ent.d_name))
-            m3u_add_file(dir, ent.d_name);
+         {
+            char full[PSP_FILE_PATH_CAP];
+            int fl = snprintf(full, sizeof(full), "%s/%s", dir, ent.d_name);
+            if (fl > 0 && fl < (int)sizeof(full))
+            {
+               uint64_t h = rommeta_hash_path(full);
+               rommeta_ent *me = rommeta_find(h, ent_size, ent_mtime);
+               if (me && (me->flags & ROMMETA_F_M3U))
+               {
+                  g_rommeta_hits++;
+                  if (me->bin_ok)
+                     m3u_add_file(dir, ent.d_name);
+               }
+               else
+               {
+                  int has_discs = m3u_add_file(dir, ent.d_name) > 0 ? 1 : 0;
+                  g_rommeta_misses++;
+                  scan_ui_tick();
+                  if (!g_scan_stop)
+                  {
+                     me = rommeta_upsert(h, ent_size, ent_mtime);
+                     if (me)
+                     {
+                        me->bin_ok = (int8_t)has_discs;
+                        me->flags |= ROMMETA_F_M3U;
+                        g_rommeta_dirty = 1;
+                     }
+                  }
+               }
+               if (g_scan_stop)
+               {
+                  g_rom_scan_io_errors++;
+                  break;
+               }
+            }
+         }
       }
 #endif
 #ifdef VITA
@@ -10321,20 +10732,40 @@ static void rom_scan_dir(const char *rel, int depth, int *n,
             char full[PSP_FILE_PATH_CAP];
             int fl = snprintf(full, sizeof(full), "%s/%s", dir, ent.d_name);
             if (fl > 0 && fl < (int)sizeof(full))
-               zipc = ui_host_zip_console(full,
-                                          (unsigned)ent.d_stat.st_size);
-            scan_ui_tick();
-            if (g_scan_stop)
             {
-               g_rom_scan_io_errors++;
-               break;
+               uint64_t h = rommeta_hash_path(full);
+               rommeta_ent *me = rommeta_find(h, ent_size, ent_mtime);
+               if (me && (me->flags & ROMMETA_F_ZIPC))
+               {
+                  g_rommeta_hits++;
+                  zipc = me->zipc;
+               }
+               else
+               {
+                  g_rommeta_misses++;
+                  zipc = ui_host_zip_console(full,
+                                             (unsigned)ent.d_stat.st_size);
+                  scan_ui_tick();
+                  if (g_scan_stop)
+                  {
+                     g_rom_scan_io_errors++;
+                     break;
+                  }
+                  me = rommeta_upsert(h, ent_size, ent_mtime);
+                  if (me)
+                  {
+                     me->zipc = (int8_t)zipc;
+                     me->flags |= ROMMETA_F_ZIPC;
+                     g_rommeta_dirty = 1;
+                  }
+               }
             }
          }
       }
 /* (a ".bin" is a Genesis game only when its bytes say so: ui_host_md_bin_ok) */
 #define ROM_MATCH(nm, c) (zipc >= 0 ? zipc == (int)(c) \
-                                    : rom_gb_match(dir, (nm), (c)) && \
-                                      (!ui_name_is_bin(nm) || rom_bin_ok(dir, (nm))))
+                                    : rom_gb_match(dir, (nm), (c), ent_size, ent_mtime) && \
+                                      (!ui_name_is_bin(nm) || rom_bin_ok(dir, (nm), ent_size, ent_mtime)))
       int match = 0;
 #endif
 
@@ -10401,13 +10832,27 @@ static void rom_scan_dir(const char *rel, int depth, int *n,
       {
          /* (another console's game: into its own list, rom_side_add) */
          int c;
+         if (g_scan_stop)
+         {
+            g_rom_scan_io_errors++;
+            break;
+         }
          for (c = 0; c < FE_CONSOLE_COUNT; c++)
+         {
             if (c != (int)console && g_side[c].on &&
                 ROM_MATCH(ent.d_name, (fe_console_t)c))
             {
                rom_side_add(c, rel, ent.d_name, (unsigned)ent.d_stat.st_size);
                break;
             }
+            if (g_scan_stop)
+               break;
+         }
+         if (g_scan_stop)
+         {
+            g_rom_scan_io_errors++;
+            break;
+         }
       }
       else if (ent.d_name[0] != '.' && match)
 #undef ROM_MATCH
@@ -10415,6 +10860,13 @@ static void rom_scan_dir(const char *rel, int depth, int *n,
       else if (ui_rom_matches_console(ent.d_name, console))
 #endif
       {
+#ifdef VITA
+         if (g_scan_stop)
+         {
+            g_rom_scan_io_errors++;
+            break;
+         }
+#endif
          g_rom_found++;
 #ifdef VITA
          if (!g_scan_active)
@@ -10744,6 +11196,7 @@ static int rom_scan(const char *rom_dir, fe_console_t console)
 #ifdef VITA
    g_scan_extra = 0;
    snprintf(g_scan_root, sizeof(g_scan_root), "%s", g_rom_root);
+   rommeta_load();
 #endif
    rom_scan_dir("", ROM_SCAN_DEPTH, &n, console);
 
@@ -10783,6 +11236,10 @@ static int rom_scan(const char *rom_dir, fe_console_t console)
    rom_sort(n);
 #ifdef VITA
    rom_side_finish();
+   rommeta_save();
+   fe_evt("rommeta_cache entries=%u hits=%u misses=%u", g_rommeta_n,
+          g_rommeta_hits, g_rommeta_misses);
+   rommeta_free();
    fe_evt("rom_scan_time console=%d n=%d walk_us=%u sort_us=%u total_us=%u",
           (int)console, n, walked - began,
           sceKernelGetSystemTimeLow() - walked,
@@ -10878,7 +11335,7 @@ static int rom_scan_boot(const char *rom_dir, fe_console_t console)
           done / 1000u, !hit, g_scan_stop, g_scan_ui_frames);
    if (g_scan_stop)
    {
-      g_prev_pad |= PSP_CTRL_CIRCLE;
+      g_prev_pad |= PSP_CTRL_CIRCLE | PSP_CTRL_CROSS;
       osd_toast(g_scan_stop == 1 ? tr("toast.scan_stopped_showing_what_was_found")
                                  : tr("toast.the_card_is_slow_showing_what"));
    }
@@ -15550,7 +16007,7 @@ int ui_browser(const char *rom_dir, char *out, size_t out_sz,
             if (n_scan < 0)
                n_scan = 0;
 #ifdef VITA
-            if (manual_refresh)
+            if (manual_refresh && !g_scan_stop)
             {
                g_lpl_read = 0;       /* playlists RetroArch wrote since */
                lib_load(rom_dir);
@@ -15559,6 +16016,8 @@ int ui_browser(const char *rom_dir, char *out, size_t out_sz,
             favs_mark(n_scan);
 #ifdef VITA
             ui_cover_inbox_scan(n_scan);
+            if (g_scan_stop)
+               g_prev_pad |= PSP_CTRL_CIRCLE | PSP_CTRL_CROSS;
 #endif
             n = view_count(n_scan);
             cur = 0;
@@ -15697,6 +16156,8 @@ int ui_browser(const char *rom_dir, char *out, size_t out_sz,
                n_scan = 0;
             favs_mark(n_scan);
             ui_cover_inbox_scan(n_scan);
+            if (g_scan_stop)
+               g_prev_pad |= PSP_CTRL_CIRCLE | PSP_CTRL_CROSS;
             n = view_count(n_scan);
             cur = 0;
             g_empty_for = -1;

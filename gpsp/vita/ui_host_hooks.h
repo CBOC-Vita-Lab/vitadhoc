@@ -132,6 +132,7 @@ void        ui_host_home_idle(int idle);
 int         ui_host_clip_save(void);
 void        app_quick_options(void);   /* Quick response changed (main_vita.c; g_pcfg.quick_response, g_pgame.quick) */
 int         app_quick_supported(int console);   /* the console runs ahead (GB, GBC, NES, WonderSwan) */
+int         app_quick_default(int console);     /* default Quick response mode (Auto or Off) for the console */
 /* "Auto (xBRZ 3x, eased)" while the look governor eased the game, else NULL */
 const char *ui_host_look_label(void);
 /* (ui_psp.c) a battery file the app just wrote: the game list's "save

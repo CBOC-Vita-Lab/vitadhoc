@@ -88,7 +88,7 @@ MACHO_ARCHIVES :=
 # (written with printf, not $(file ...): macOS ships GNU make 3.81.)
 shq = '$(subst ','\'',$(1))'
 FLAGS_STAMP := $(B)/.flags
-FLAGS_TEXT   = $(call ccplain,$(CC)) | $(CORE_CFLAGS)
+FLAGS_TEXT   = $(call ccplain,$(CC)) | $(CORE_CFLAGS) | $(CORE_CXXFLAGS)
 $(shell mkdir -p $(B))
 $(FLAGS_STAMP): FORCE
 	@printf '%s\n' $(call shq,$(FLAGS_TEXT)) > $@.new
@@ -108,7 +108,7 @@ $(FE_STAMP): FORCE
 # not every core object.
 APP_STAMP := $(B)/.appflags
 $(APP_STAMP): FORCE
-	@printf '%s\n' $(call shq,$(call ccplain,$(CC)) | $(APP_FLAGS) | $(GIT_VERSION)) > $@.new
+	@printf '%s\n' $(call shq,$(call ccplain,$(CC)) | $(APP_FLAGS) | $(APP_CXX_FLAGS) | $(GIT_VERSION)) > $@.new
 	@cmp -s $@.new $@ || cp $@.new $@
 	@rm -f $@.new
 FORCE:

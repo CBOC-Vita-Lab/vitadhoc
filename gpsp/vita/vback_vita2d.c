@@ -342,15 +342,23 @@ void vb_tex_update(vb_tex *t, int x, int y, int w, int h,
    unsigned stride;
    int j;
    unsigned long long started;
-   if (!t || !pix || x < 0 || y < 0 || x + w > t->w || y + h > t->h)
+   if (!t || !pix || x < 0 || y < 0 || w <= 0 || h <= 0 ||
+       x + w > t->w || y + h > t->h)
       return;
    started = md_begin();
    base = (unsigned char *)vita2d_texture_get_datap(t->t);
    stride = vita2d_texture_get_stride(t->t);
-   for (j = 0; j < h; j++)
-      memcpy(base + (size_t)(y + j) * stride + (size_t)x * t->bpp,
-             (const unsigned char *)pix + (size_t)j * pitch_bytes,
-             (size_t)w * t->bpp);
+   if (x == 0 && (size_t)w * t->bpp == stride && pitch_bytes == stride)
+   {
+      memcpy(base + (size_t)y * stride, pix, (size_t)h * stride);
+   }
+   else
+   {
+      for (j = 0; j < h; j++)
+         memcpy(base + (size_t)(y + j) * stride + (size_t)x * t->bpp,
+                (const unsigned char *)pix + (size_t)j * pitch_bytes,
+                (size_t)w * t->bpp);
+   }
    md_end(MD_UPLOAD, started);
 }
 

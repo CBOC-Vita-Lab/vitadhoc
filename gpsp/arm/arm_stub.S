@@ -678,10 +678,11 @@ return_to_main:
 ext_store_iwram_u##store_type:                                             ;\
   mask_addr_##store_type(15)              /* Mask to mirror memory (+align)*/;\
   add.w r2, reg_base, #IWRAM_OFF          /* r2 = iwram smc base           */;\
+  add.w r9, reg_base, #(IWRAM_OFF+0x8000) /* r9 = iwram data base (scratch)*/;\
   load_op r2, [r0, r2]                    /* r2 = SMC sentinel             */;\
+  add r9, r9, r0                          /* hide load latency: write addr */;\
   cbnz r2, 1f                             /* if non-zero, perform smc write*/;\
-  add.w r2, reg_base, #(IWRAM_OFF+0x8000) /* r2 = iwram base               */;\
-  str_op r1, [r0, r2]                     /* store data                    */;\
+  str_op r1, [r9]                         /* store data                    */;\
   bx lr                                   /* return to ARM (lr[0]==0)      */;\
 1:                                                                         ;\
   save_flags()                            /* save live flags before ARM    */;\
@@ -693,10 +694,11 @@ ext_store_iwram_u##store_type:                                             ;\
 ext_store_ewram_u##store_type:                                             ;\
   mask_addr_##store_type(18)              /* Mask to mirror memory (+align)*/;\
   add.w r2, reg_base, #(EWRAM_OFF+0x40000)/* r2 = ewram smc base           */;\
+  add.w r9, reg_base, #EWRAM_OFF          /* r9 = ewram data base (scratch)*/;\
   load_op r2, [r0, r2]                    /* r2 = SMC sentinel             */;\
+  add r9, r9, r0                          /* hide load latency: write addr */;\
   cbnz r2, 2f                             /* if non-zero, perform smc write*/;\
-  add.w r2, reg_base, #EWRAM_OFF          /* r2 = ewram base               */;\
-  str_op r1, [r0, r2]                     /* store data                    */;\
+  str_op r1, [r9]                         /* store data                    */;\
   bx lr                                   /* return to ARM (lr[0]==0)      */;\
 2:                                                                         ;\
   save_flags()                            /* save live flags before ARM    */;\
@@ -768,7 +770,6 @@ ext_store_vram_u8:
                                                                              ;\
 ext_store_u##store_type:                                                     ;\
   save_flags()                                                               ;\
-  call_lookup_mem_pc_to_reg_pc()          /* REG_PC = guest PC for lr      */;\
   store_align_##store_type()                                                 ;\
   call_c_function(write_memory##store_type)                                  ;\
   restore_flags()                                                            ;\
@@ -778,7 +779,6 @@ ext_io_store_u##store_type:                                                  ;\
   save_flags()                                                               ;\
   io_cyc_snapshot()                       /* live cycle stamp for timers   */;\
   link_io_snapshot()                      /* GBA_LINK: when it was written */;\
-  call_lookup_mem_pc_to_reg_pc()          /* REG_PC = guest PC for lr      */;\
                                                                              ;\
   call_c_function(write_io_register##store_type)                             ;\
                                                                              ;\
@@ -949,6 +949,7 @@ ext_store_oam_ram_u32_safe:
 
 
 write_epilogue:
+  call_lookup_mem_pc_to_reg_pc()          @ REG_PC = guest PC for lr (keeps r0)
   ldr r2, [reg_base, #REG_CPSR]           @ Save all register and CPSR
   tst r2, #0x20                           @ Check thumb bit
   store_registers_cond()                  @ Store ARM/Thumb regs

@@ -147,7 +147,7 @@ unsigned sound_timer(fixed8_24 frequency_step, u32 channel)
         while(fifo_fractional <= 0xFFFFFF)
         {
            fifo_fractional += frequency_step;
-           buffer_index = (buffer_index + 2) % BUFFER_SIZE;
+           buffer_index = (buffer_index + 2) & BUFFER_SIZE_MASK;
         }
         break;
 
@@ -163,7 +163,7 @@ unsigned sound_timer(fixed8_24 frequency_step, u32 channel)
            sound_buffer[buffer_index + 1]     += dest_sample;
 
            fifo_fractional += frequency_step;
-           buffer_index = (buffer_index + 2) % BUFFER_SIZE;
+           buffer_index = (buffer_index + 2) & BUFFER_SIZE_MASK;
         }
         break;
 
@@ -177,7 +177,7 @@ unsigned sound_timer(fixed8_24 frequency_step, u32 channel)
            sound_buffer[buffer_index]     += dest_sample;
 
            fifo_fractional += frequency_step;
-           buffer_index = (buffer_index + 2) % BUFFER_SIZE;
+           buffer_index = (buffer_index + 2) & BUFFER_SIZE_MASK;
         }
         break;
 
@@ -191,7 +191,7 @@ unsigned sound_timer(fixed8_24 frequency_step, u32 channel)
            sound_buffer[buffer_index]     += dest_sample;
            sound_buffer[buffer_index + 1] += dest_sample;
            fifo_fractional += frequency_step;
-           buffer_index = (buffer_index + 2) % BUFFER_SIZE;
+           buffer_index = (buffer_index + 2) & BUFFER_SIZE_MASK;
         }
         break;
   }
@@ -210,7 +210,7 @@ unsigned sound_timer(fixed8_24 frequency_step, u32 channel)
    * 16.1: what broke a rewind, and a plain state load, in those games). */
   ds->fifo_fractional = fifo_fractional - 0x1000000u;
 
-  if(((ds->fifo_top - ds->fifo_base) % 32) <= 16)
+  if(((ds->fifo_top - ds->fifo_base) & 31) <= 16)
   {
     if(dma[1].direct_sound_channel == channel)
       dma_transfer(1, &ret);

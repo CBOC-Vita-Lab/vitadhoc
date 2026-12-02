@@ -510,6 +510,8 @@ typedef struct
    /* The factor's history. */
    int late_run, fast_run, fast_need, step_down;
    int hot;                    /* pictures to go at the fade's factor      */
+   int hot_3x_drop;            /* latched 3x -> 2x drop while S->hot > 0   */
+   unsigned last_us;           /* atomic: last completed job duration (us) */
    int high_dirty_run;         /* consecutive non-slid >=65% dirty frames */
 } up_slot;
 
@@ -732,6 +734,8 @@ static void job_finish(up_slot *S)
    const unsigned dt = pspcompat_time_us() - S->t0;
    const int scaled = A_RLOAD(S->scaled_px);
    const int total = (int)(S->w * S->h);
+
+   A_RSTORE(S->last_us, dt);
 
    A_RADD(g_st.jobs, 1);
    A_RADD(g_st.sum_us, (int)dt);
@@ -1455,6 +1459,8 @@ int upscale_forget(int slot)
    S->out[0] = S->out[1] = NULL;
    S->late_run = S->fast_run = S->fast_need = 0;
    S->hot = 0;
+   S->hot_3x_drop = 0;
+   A_RSTORE(S->last_us, 0);
    S->high_dirty_run = 0;
    S->slide_fail = S->slide_skip = 0;
    memset(S->big_stale_row, 0, sizeof(S->big_stale_row));
@@ -1776,7 +1782,12 @@ int upscale_submit(int slot, int kind, int f, const uint16_t *src,
    up_lap(&tp, PP_COPY);
 
    /* ---- what changed, and the factor this picture is scaled by ----------- */
-   if (!fresh)
+   if (fresh)
+   {
+      S->hot_3x_drop = 0;
+      A_RSTORE(S->last_us, 0);
+   }
+   else
    {
       up_lap(&tp, PP_CMP);       /* (now inside PP_COPY's time) */
       if (same * 2 < h && g_slide_mode)
@@ -1788,13 +1799,27 @@ int upscale_submit(int slot, int kind, int f, const uint16_t *src,
       S->hot = UP_HOT_HOLD;
    else if (S->hot)
       S->hot--;
-   /* one less during a fade (4x only: 3x of a whole picture is in time),
-    * or while the pictures have been late (job_finish) */
+   /* one less during a fade (4x always, or 3x when a hot burst exceeded
+    * budget; restores cleanly once the burst settles), or while the pictures
+    * have been late (job_finish) */
    fj = f;
    if (fj > 3 && S->hot && g_fade_drop)
+   {
       fj = fj - g_fade_drop < 2 ? 2 : fj - g_fade_drop;
-   else if (fj > 2 && A_RLOAD(S->step_down))
-      fj--;
+      S->hot_3x_drop = 0;
+   }
+   else if (g_async && kind == UPSCALE_XBRZ && fj == 3 && S->hot && g_fade_drop &&
+            (S->hot_3x_drop || (S->f == 3 && A_RLOAD(S->last_us) > 13500u)))
+   {
+      S->hot_3x_drop = 1;
+      fj = 2;
+   }
+   else
+   {
+      S->hot_3x_drop = 0;
+      if (fj > 2 && A_RLOAD(S->step_down))
+         fj--;
+   }
    /* MMPX or xBRZ for a 2x picture: decided here, once, from the settings
     * as they are now (they change on another thread); a change makes the
     * picture whole again, like a change of factor, so no picture ever holds
@@ -2130,7 +2155,11 @@ void upscale_stats(upscale_stats_t *out)
    out->async = (unsigned)g_async;
 }
 
+#ifdef __vita__
+static int g_xbrz_dist = 2;
+#else
 static int g_xbrz_dist;
+#endif
 
 void upscale_xbrz_dist(int mode)
 {

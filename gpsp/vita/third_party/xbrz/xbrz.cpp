@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include <limits>
+#include <type_traits>
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
 #include <arm_neon.h>
 #endif
@@ -192,6 +193,69 @@ struct FillBlockN<4>
 	}
 };
 
+//copy an NxN tightly packed block write-only into strided target memory
+template <int N>
+struct CopyBlockN
+{
+	static inline void copy(uint32_t* trg, int pitch, const uint32_t* src)
+	{
+		for (int y = 0; y < N; ++y, trg = byteAdvance(trg, pitch), src += N)
+			for (int x = 0; x < N; ++x)
+				trg[x] = src[x];
+	}
+};
+
+template <>
+struct CopyBlockN<2>
+{
+	static inline void copy(uint32_t* trg, int pitch, const uint32_t* src)
+	{
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+		vst1_u32(trg, vld1_u32(src)); trg = byteAdvance(trg, pitch);
+		vst1_u32(trg, vld1_u32(src + 2));
+#else
+		trg[0] = src[0]; trg[1] = src[1]; trg = byteAdvance(trg, pitch);
+		trg[0] = src[2]; trg[1] = src[3];
+#endif
+	}
+};
+
+template <>
+struct CopyBlockN<3>
+{
+	static inline void copy(uint32_t* trg, int pitch, const uint32_t* src)
+	{
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+		vst1_u32(trg, vld1_u32(src));     trg[2] = src[2]; trg = byteAdvance(trg, pitch);
+		vst1_u32(trg, vld1_u32(src + 3)); trg[2] = src[5]; trg = byteAdvance(trg, pitch);
+		vst1_u32(trg, vld1_u32(src + 6)); trg[2] = src[8];
+#else
+		trg[0] = src[0]; trg[1] = src[1]; trg[2] = src[2]; trg = byteAdvance(trg, pitch);
+		trg[0] = src[3]; trg[1] = src[4]; trg[2] = src[5]; trg = byteAdvance(trg, pitch);
+		trg[0] = src[6]; trg[1] = src[7]; trg[2] = src[8];
+#endif
+	}
+};
+
+template <>
+struct CopyBlockN<4>
+{
+	static inline void copy(uint32_t* trg, int pitch, const uint32_t* src)
+	{
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+		vst1q_u32(trg, vld1q_u32(src));      trg = byteAdvance(trg, pitch);
+		vst1q_u32(trg, vld1q_u32(src + 4));  trg = byteAdvance(trg, pitch);
+		vst1q_u32(trg, vld1q_u32(src + 8));  trg = byteAdvance(trg, pitch);
+		vst1q_u32(trg, vld1q_u32(src + 12));
+#else
+		trg[0] = src[0];  trg[1] = src[1];  trg[2] = src[2];  trg[3] = src[3];  trg = byteAdvance(trg, pitch);
+		trg[0] = src[4];  trg[1] = src[5];  trg[2] = src[6];  trg[3] = src[7];  trg = byteAdvance(trg, pitch);
+		trg[0] = src[8];  trg[1] = src[9];  trg[2] = src[10]; trg[3] = src[11]; trg = byteAdvance(trg, pitch);
+		trg[0] = src[12]; trg[1] = src[13]; trg[2] = src[14]; trg[3] = src[15];
+#endif
+	}
+};
+
 
 #ifdef _MSC_VER
 #define FORCE_INLINE __forceinline
@@ -308,7 +372,11 @@ static float *g_dist565;
    changes while a picture is being scaled (xbrz::setDistMode). */
 enum { DIST5 = 63 };
 static uint16_t *g_dist555;
-static int       g_dist_mode;
+#ifdef __vita__
+static int       g_dist_mode = 2;
+#else
+static int       g_dist_mode = 0;
+#endif
 
 static FORCE_INLINE xreal distYCbCr555Sq(int r_diff, int g_diff, int b_diff)
 {
@@ -621,11 +689,159 @@ BlendResult preProcessCornersCached(uint32_t f, uint32_t g, uint32_t j, uint32_t
 	return result;
 }
 
+template <int DistMode>
+struct ColorDistanceRGB;
+
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+static FORCE_INLINE float32x4_t neonDistMode2_x4(uint32x4_t p1, uint32x4_t p2)
+{
+	const uint32x4_t mask = vdupq_n_u32(0xffu);
+	const int32x4_t r1 = vreinterpretq_s32_u32(vandq_u32(p1, mask));
+	const int32x4_t r2 = vreinterpretq_s32_u32(vandq_u32(p2, mask));
+	const int32x4_t g1 = vreinterpretq_s32_u32(vandq_u32(vshrq_n_u32(p1, 8), mask));
+	const int32x4_t g2 = vreinterpretq_s32_u32(vandq_u32(vshrq_n_u32(p2, 8), mask));
+	const int32x4_t b1 = vreinterpretq_s32_u32(vandq_u32(vshrq_n_u32(p1, 16), mask));
+	const int32x4_t b2 = vreinterpretq_s32_u32(vandq_u32(vshrq_n_u32(p2, 16), mask));
+
+	const float32x4_t rd = vcvtq_f32_s32(vsubq_s32(r1, r2));
+	const float32x4_t gd = vcvtq_f32_s32(vsubq_s32(g1, g2));
+	const float32x4_t bd = vcvtq_f32_s32(vsubq_s32(b1, b2));
+
+	const float32x4_t k_b = vdupq_n_f32(0.0593f);
+	const float32x4_t k_r = vdupq_n_f32(0.2627f);
+	const float32x4_t k_g = vdupq_n_f32(1.0f - 0.0593f - 0.2627f);
+	const float32x4_t scale_b = vdupq_n_f32(0.5f / (1.0f - 0.0593f));
+	const float32x4_t scale_r = vdupq_n_f32(0.5f / (1.0f - 0.2627f));
+
+	float32x4_t y = vmulq_f32(k_r, rd);
+	y = vmlaq_f32(y, k_g, gd);
+	y = vmlaq_f32(y, k_b, bd);
+
+	const float32x4_t c_b = vmulq_f32(scale_b, vsubq_f32(bd, y));
+	const float32x4_t c_r = vmulq_f32(scale_r, vsubq_f32(rd, y));
+
+	float32x4_t sq = vmulq_f32(y, y);
+	sq = vmlaq_f32(sq, c_b, c_b);
+	sq = vmlaq_f32(sq, c_r, c_r);
+
+	const float32x4_t zero = vdupq_n_f32(0.0f);
+	const uint32x4_t nz = vcgtq_f32(sq, zero);
+	const float32x4_t sq_safe = vbslq_f32(nz, sq, vdupq_n_f32(1.0f));
+	float32x4_t est = vrsqrteq_f32(sq_safe);
+	est = vmulq_f32(est, vrsqrtsq_f32(sq_safe, vmulq_f32(est, est)));
+	est = vmulq_f32(est, vrsqrtsq_f32(sq_safe, vmulq_f32(est, est)));
+	const float32x4_t root = vmulq_f32(sq, est);
+	return vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(root), nz));
+}
+
+static inline void fillDistRowMode2Neon(const uint32_t* rowA, const uint32_t* rowB,
+                                        int srcWidth, int cxStart, int cxCount,
+                                        xreal* jgOut, xreal* fkOut)
+{
+	static_assert(sizeof(xreal) == sizeof(float), "");
+	const int cxEnd = cxStart + cxCount;
+	int cx = cxStart;
+	int i = 0;
+
+	if (rowA == rowB)
+	{
+		if (cx < 0)
+		{
+			jgOut[i] = 0;
+			fkOut[i] = 0;
+			++cx;
+			++i;
+		}
+		const int intEnd = std::min(cxEnd, srcWidth - 1);
+		for (; cx + 4 <= intEnd; cx += 4, i += 4)
+		{
+			const uint32x4_t p0 = vld1q_u32(rowA + cx);
+			const uint32x4_t p1 = vld1q_u32(rowA + cx + 1);
+			const float32x4_t d = neonDistMode2_x4(p0, p1);
+			vst1q_f32(reinterpret_cast<float*>(jgOut + i), d);
+			vst1q_f32(reinterpret_cast<float*>(fkOut + i), d);
+		}
+		if (cx < intEnd)
+		{
+			uint32_t prev = rowA[cx];
+			for (; cx < intEnd; ++cx, ++i)
+			{
+				const uint32_t cur = rowA[cx + 1];
+				const xreal d = DistYCbCrBuffer::distMode2(prev, cur);
+				jgOut[i] = d;
+				fkOut[i] = d;
+				prev = cur;
+			}
+		}
+		for (; cx < cxEnd; ++cx, ++i)
+		{
+			jgOut[i] = 0;
+			fkOut[i] = 0;
+		}
+		return;
+	}
+
+	if (cx < 0)
+	{
+		const uint32_t a0 = rowA[0];
+		const uint32_t b0 = rowB[0];
+		jgOut[i] = DistYCbCrBuffer::distMode2(b0, a0);
+		fkOut[i] = DistYCbCrBuffer::distMode2(a0, b0);
+		++cx;
+		++i;
+	}
+	const int intEnd = std::min(cxEnd, srcWidth - 1);
+	for (; cx + 4 <= intEnd; cx += 4, i += 4)
+	{
+		const uint32x4_t tl = vld1q_u32(rowA + cx);
+		const uint32x4_t tr = vld1q_u32(rowA + cx + 1);
+		const uint32x4_t bl = vld1q_u32(rowB + cx);
+		const uint32x4_t br = vld1q_u32(rowB + cx + 1);
+		vst1q_f32(reinterpret_cast<float*>(jgOut + i), neonDistMode2_x4(bl, tr));
+		vst1q_f32(reinterpret_cast<float*>(fkOut + i), neonDistMode2_x4(tl, br));
+	}
+	if (cx < intEnd)
+	{
+		uint32_t tl = rowA[cx];
+		uint32_t bl = rowB[cx];
+		for (; cx < intEnd; ++cx, ++i)
+		{
+			const uint32_t tr = rowA[cx + 1];
+			const uint32_t br = rowB[cx + 1];
+			jgOut[i] = DistYCbCrBuffer::distMode2(bl, tr);
+			fkOut[i] = DistYCbCrBuffer::distMode2(tl, br);
+			tl = tr;
+			bl = br;
+		}
+	}
+	if (cx < cxEnd)
+	{
+		const uint32_t aLast = rowA[srcWidth - 1];
+		const uint32_t bLast = rowB[srcWidth - 1];
+		const xreal dJG = DistYCbCrBuffer::distMode2(bLast, aLast);
+		const xreal dFK = DistYCbCrBuffer::distMode2(aLast, bLast);
+		for (; cx < cxEnd; ++cx, ++i)
+		{
+			jgOut[i] = dJG;
+			fkOut[i] = dFK;
+		}
+	}
+}
+#endif
+
 template <class ColorDistance>
 static inline void fillDistRow(const uint32_t* rowA, const uint32_t* rowB,
                                int srcWidth, int cxStart, int cxCount,
                                xreal lw, xreal* jgOut, xreal* fkOut)
 {
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+	if (std::is_same<ColorDistance, ColorDistanceRGB<2>>::value)
+	{
+		(void)lw;
+		fillDistRowMode2Neon(rowA, rowB, srcWidth, cxStart, cxCount, jgOut, fkOut);
+		return;
+	}
+#endif
 	const int cxEnd = cxStart + cxCount;
 	int cx = cxStart;
 	int i = 0;
@@ -871,6 +1087,23 @@ void blendPixel(const Kernel_3x3& ker,
 }
 
 
+template <class Scaler, class ColorDistance>
+FORCE_INLINE
+void writeBlendedBlock(uint32_t* out, int trgPitch, uint32_t f,
+                       const Kernel_3x3& ker3, unsigned char blend_xy,
+                       const xbrz::ScalerCfg& cfg)
+{
+	alignas(16) uint32_t blk[Scaler::scale * Scaler::scale];
+	FillBlockN<Scaler::scale>::fill(blk, Scaler::scale * static_cast<int>(sizeof(uint32_t)), f);
+
+	blendPixel<Scaler, ColorDistance, ROT_0  >(ker3, blk, Scaler::scale, blend_xy, cfg);
+	blendPixel<Scaler, ColorDistance, ROT_90 >(ker3, blk, Scaler::scale, blend_xy, cfg);
+	blendPixel<Scaler, ColorDistance, ROT_180>(ker3, blk, Scaler::scale, blend_xy, cfg);
+	blendPixel<Scaler, ColorDistance, ROT_270>(ker3, blk, Scaler::scale, blend_xy, cfg);
+
+	CopyBlockN<Scaler::scale>::copy(out, trgPitch * static_cast<int>(sizeof(uint32_t)), blk);
+}
+
 template <class Scaler, class ColorDistance> //scaler policy: see "Scaler2x" reference implementation
 void scaleImage(const uint32_t* src, uint32_t* trg, int srcWidth, int srcHeight, const xbrz::ScalerCfg& cfg, int yFirst, int yLast,
                 int xFirst = 0, int xLast = std::numeric_limits<int>::max(),
@@ -1051,7 +1284,6 @@ void scaleImage(const uint32_t* src, uint32_t* trg, int srcWidth, int srcHeight,
 
 				if (x >= xFirst)
 				{
-					FillBlockN<Scaler::scale>::fill(out, trgPitch * static_cast<int>(sizeof(uint32_t)), f);
 					if (blendingNeeded(blend_xy))
 					{
 						Kernel_3x3 ker3;
@@ -1059,11 +1291,10 @@ void scaleImage(const uint32_t* src, uint32_t* trg, int srcWidth, int srcHeight,
 						ker3.d = s_0[x_m1];  ker3.e = f;       ker3.f = g;
 						ker3.g = s_p1[x_m1]; ker3.h = j;       ker3.i = k;
 
-						blendPixel<Scaler, ColorDistance, ROT_0  >(ker3, out, trgPitch, blend_xy, cfg);
-						blendPixel<Scaler, ColorDistance, ROT_90 >(ker3, out, trgPitch, blend_xy, cfg);
-						blendPixel<Scaler, ColorDistance, ROT_180>(ker3, out, trgPitch, blend_xy, cfg);
-						blendPixel<Scaler, ColorDistance, ROT_270>(ker3, out, trgPitch, blend_xy, cfg);
+						writeBlendedBlock<Scaler, ColorDistance>(out, trgPitch, f, ker3, blend_xy, cfg);
 					}
+					else
+						FillBlockN<Scaler::scale>::fill(out, trgPitch * static_cast<int>(sizeof(uint32_t)), f);
 				}
 				++x;
 				++idx;
@@ -1099,8 +1330,6 @@ void scaleImage(const uint32_t* src, uint32_t* trg, int srcWidth, int srcHeight,
 						blend_xy1 = 0;
 					}
 
-					FillBlockN<Scaler::scale>::fill(out, trgPitch * static_cast<int>(sizeof(uint32_t)), f);
-
 					if (blendingNeeded(blend_xy))
 					{
 						Kernel_3x3 ker3;
@@ -1108,11 +1337,10 @@ void scaleImage(const uint32_t* src, uint32_t* trg, int srcWidth, int srcHeight,
 						ker3.d = s_0[x - 1];  ker3.e = f;       ker3.f = g;
 						ker3.g = s_p1[x - 1]; ker3.h = j;       ker3.i = k;
 
-						blendPixel<Scaler, ColorDistance, ROT_0  >(ker3, out, trgPitch, blend_xy, cfg);
-						blendPixel<Scaler, ColorDistance, ROT_90 >(ker3, out, trgPitch, blend_xy, cfg);
-						blendPixel<Scaler, ColorDistance, ROT_180>(ker3, out, trgPitch, blend_xy, cfg);
-						blendPixel<Scaler, ColorDistance, ROT_270>(ker3, out, trgPitch, blend_xy, cfg);
+						writeBlendedBlock<Scaler, ColorDistance>(out, trgPitch, f, ker3, blend_xy, cfg);
 					}
+					else
+						FillBlockN<Scaler::scale>::fill(out, trgPitch * static_cast<int>(sizeof(uint32_t)), f);
 					f = g;
 					j = k;
 				}
@@ -1147,7 +1375,6 @@ void scaleImage(const uint32_t* src, uint32_t* trg, int srcWidth, int srcHeight,
 
 				if (x >= xFirst)
 				{
-					FillBlockN<Scaler::scale>::fill(out, trgPitch * static_cast<int>(sizeof(uint32_t)), f);
 					if (blendingNeeded(blend_xy))
 					{
 						Kernel_3x3 ker3;
@@ -1155,11 +1382,10 @@ void scaleImage(const uint32_t* src, uint32_t* trg, int srcWidth, int srcHeight,
 						ker3.d = s_0[x_m1];  ker3.e = f;       ker3.f = g;
 						ker3.g = s_p1[x_m1]; ker3.h = j;       ker3.i = k;
 
-						blendPixel<Scaler, ColorDistance, ROT_0  >(ker3, out, trgPitch, blend_xy, cfg);
-						blendPixel<Scaler, ColorDistance, ROT_90 >(ker3, out, trgPitch, blend_xy, cfg);
-						blendPixel<Scaler, ColorDistance, ROT_180>(ker3, out, trgPitch, blend_xy, cfg);
-						blendPixel<Scaler, ColorDistance, ROT_270>(ker3, out, trgPitch, blend_xy, cfg);
+						writeBlendedBlock<Scaler, ColorDistance>(out, trgPitch, f, ker3, blend_xy, cfg);
 					}
+					else
+						FillBlockN<Scaler::scale>::fill(out, trgPitch * static_cast<int>(sizeof(uint32_t)), f);
 				}
 			}
 		}
@@ -1246,8 +1472,6 @@ void scaleImage(const uint32_t* src, uint32_t* trg, int srcWidth, int srcHeight,
 			if (x < xFirst)
 				continue;
 
-			FillBlockN<Scaler::scale>::fill(out, trgPitch * static_cast<int>(sizeof(uint32_t)), f);
-
 			if (blendingNeeded(blend_xy))
 			{
 				Kernel_3x3 ker3;
@@ -1255,11 +1479,10 @@ void scaleImage(const uint32_t* src, uint32_t* trg, int srcWidth, int srcHeight,
 				ker3.d = s_0[x_m1];  ker3.e = f;       ker3.f = g;
 				ker3.g = s_p1[x_m1]; ker3.h = j;       ker3.i = k;
 
-				blendPixel<Scaler, ColorDistance, ROT_0  >(ker3, out, trgPitch, blend_xy, cfg);
-				blendPixel<Scaler, ColorDistance, ROT_90 >(ker3, out, trgPitch, blend_xy, cfg);
-				blendPixel<Scaler, ColorDistance, ROT_180>(ker3, out, trgPitch, blend_xy, cfg);
-				blendPixel<Scaler, ColorDistance, ROT_270>(ker3, out, trgPitch, blend_xy, cfg);
+				writeBlendedBlock<Scaler, ColorDistance>(out, trgPitch, f, ker3, blend_xy, cfg);
 			}
+			else
+				FillBlockN<Scaler::scale>::fill(out, trgPitch * static_cast<int>(sizeof(uint32_t)), f);
 		}
 	}
 }

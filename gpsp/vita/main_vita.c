@@ -293,7 +293,13 @@ static struct
                                * update check's answer, on the twin only
                                * (it asks nobody without it) */
    int      update_timeout;   /* update_timeout = ms: the twin's tests */
-} g_sw = { PACE_VSYNC, 1, 0, 0, 1, 1, 0, -1, -1, 0, 0, 0, 0, 1, 2, 0, 1, 1,
+#ifdef __vita__
+#define SW_XBRZ_DIST_DEF 2
+#else
+#define SW_XBRZ_DIST_DEF 0
+#endif
+
+} g_sw = { PACE_VSYNC, 1, 0, 0, 1, 1, 0, -1, -1, SW_XBRZ_DIST_DEF, 0, 0, 0, 1, 2, 0, 1, 1,
            "", 0, 2, 1, 0, 0, 3, 2, 1, 1, 1, 1, 1, -1, -1, -1,
            "", "", 0, "", 0 };
 
@@ -8001,7 +8007,7 @@ int main(int argc, char **argv)
    /* 500 MHz where the console allows it (444 otherwise), the PSVshell
     * profile, and the measured clock in the log. */
    cpuclk_boot(g_app_root, g_sw.cpu_fast);
-   if (g_sw.xbrz_dist)
+   if (g_sw.xbrz_dist != SW_XBRZ_DIST_DEF)
       upscale_xbrz_dist(g_sw.xbrz_dist);
    if (g_sw.up_slide != 2)
       upscale_slide_mode(g_sw.up_slide);

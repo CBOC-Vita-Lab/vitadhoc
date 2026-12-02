@@ -28,10 +28,11 @@ RA_OBJDIR := $(B)/ra
 CPUFLAGS := -marm -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard
 INC := -I$(FE) -I$(CORE) -I. -I$(STB) -I$(V2D)/include -I$(PK)/src -I$(PK)/vita -I$(WK)/include
 OPT ?= -O3
-CXXFLAGS := -MMD -MP $(CPUFLAGS) $(OPT) -g -std=gnu++14 -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fno-rtti -fno-exceptions -D__vita__ $(INC)
-CFLAGS   := -MMD -MP $(CPUFLAGS) -O2 -g -w -DVITA2D_NO_PGF -D__vita__ -I$(V2D)/include
+GC_FLAGS := -fno-unwind-tables -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections
+CXXFLAGS := -MMD -MP $(CPUFLAGS) $(OPT) -g -std=gnu++14 -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fno-rtti -fno-exceptions -fno-threadsafe-statics $(GC_FLAGS) -D__vita__ $(INC)
+CFLAGS   := -MMD -MP $(CPUFLAGS) -O2 -g -w $(GC_FLAGS) -DVITA2D_NO_PGF -D__vita__ -I$(V2D)/include
 RA_CC     = $(CC)
-RA_CFLAGS = -MMD -MP $(CPUFLAGS) -O2 -g -w -D__vita__
+RA_CFLAGS = -MMD -MP $(CPUFLAGS) -O2 -g -w $(GC_FLAGS) -D__vita__
 include $(PK)/ra.mk
 # the two-player link: playerkit's pk_link (MIT) on the project's own UDP transport and NAT layer from gpsp/ (netplay.mk: the owner's
 # files, MIT OR GPL-2.0-or-later, taken as MIT here). NOTHING of the main app's Game Boy link (netdrv.c, fe_gblink.c, fe_evt.c, fe_util.c).
@@ -53,6 +54,18 @@ ifeq ($(STDIO_LOCK),1)
 PK_OBJS += $(B)/pk/pk_stdio_lock.o
 STDIO_LOCK_LD := -Wl,--wrap=__sfp -Wl,--wrap=__sfp_lock_acquire -Wl,--wrap=__sfp_lock_release
 endif
+# ARMv7 NEON memcpy/memmove/memset wrappers (playerkit/vita/pk_neon_memops.c, MIT).
+NEON_MEMOPS ?= 1
+ifeq ($(NEON_MEMOPS),1)
+PK_OBJS += $(B)/pk/pk_neon_memops.o
+NEON_MEMOPS_LD := -Wl,--wrap=memcpy -Wl,--wrap=memmove -Wl,--wrap=memset
+endif
+LINK_STAMP := $(B)/.linkflags
+$(LINK_STAMP): FORCE
+	@mkdir -p $(B)
+	@printf '%s\n' '$(STDIO_LOCK_LD) | $(NEON_MEMOPS_LD)' > $@.new
+	@cmp -s $@.new $@ || cp $@.new $@
+	@rm -f $@.new
 NP_OBJS := $(patsubst $(GP)/%.c,$(B)/gp/%.o,$(NETPLAY_GP_SRC))
 V2D_OBJS := $(B)/v2d/vita2d.o $(B)/v2d/vita2d_draw.o $(B)/v2d/vita2d_texture.o $(B)/v2d/utils.o
 SHADERS  := $(wildcard $(V2D)/shader/*_gxp.o)
@@ -82,12 +95,12 @@ $(B)/mdcore.o: FORCE
 FORCE:
 
 MD_OBJS := $(B)/mdcore.o $(FE_OBJS) $(NP_OBJS) $(WK_OBJS) $(PK_OBJS) $(V2D_OBJS) $(SHADERS)
-LINK_ELF = $(CXX) $(CPUFLAGS) -Wl,-q -Wl,-Map=$(B)/md.map $(STDIO_LOCK_LD) -o $(B)/md.elf $(MD_OBJS) $(1) $(LIBS)
-$(B)/md.elf: $(MD_OBJS)
+LINK_ELF = $(CXX) $(CPUFLAGS) -Wl,-q -Wl,--gc-sections -Wl,-u,sceUserMainThreadStackSize -Wl,-u,_newlib_heap_size_user -Wl,-Map=$(B)/md.map $(STDIO_LOCK_LD) $(NEON_MEMOPS_LD) -o $(B)/md.elf $(MD_OBJS) $(1) $(LIBS)
+$(B)/md.elf: $(MD_OBJS) $(LINK_STAMP)
 	$(call LINK_ELF,)
 	$(call CHECK_WEAK,$@)
 	$(call CHECK_LICENCE,$@)
-	@$(MAKE) --no-print-directory check-links LINKED="$^"
+	@$(MAKE) --no-print-directory check-links LINKED="$(MD_OBJS)"
 
 # LICENCE CHECK: no file of the main app's Game Boy link (GBAdhoc, GPL-2.0) in the object list, the linker's map or the symbol table.
 FORBID_RE := $(subst .,\.,$(subst $(space),|,$(strip $(NETPLAY_FORBIDDEN))))
@@ -112,7 +125,7 @@ $(B)/md.velf: $(B)/md.elf $(B)/elfpad.o
 	$(VITASDK)/bin/vita-elf-create $< $@ > $(B)/elf-create.log 2>&1 || \
 	  { grep -q 'segment 1 overlaps' $(B)/elf-create.log && \
 	    echo "  no room for the SCE data behind segment 0 ($$(grep -o 'Cannot allocate [0-9]* bytes' $(B)/elf-create.log)): linking again with 8 KiB of padding" && \
-	    $(call LINK_ELF,$(B)/elfpad.o) && \
+	    $(call LINK_ELF,-Xlinker -u -Xlinker md_elf_pad $(B)/elfpad.o) && \
 	    $(VITASDK)/bin/vita-elf-create $< $@; } || { cat $(B)/elf-create.log; exit 1; }
 
 $(B)/md.bin: $(B)/md.velf
@@ -131,7 +144,7 @@ check-links:
 
 $(B)/wk/%.o: $(WK)/src/%.cpp $(wildcard $(WK)/include/*.h) $(wildcard $(WK)/src/*.h)
 	@mkdir -p $(B)/wk
-	$(CXX) $(CPUFLAGS) $(OPT) -g -std=gnu++11 -fno-exceptions -fno-rtti -I$(WK)/include -c -o $@ $<
+	$(CXX) -MMD -MP $(CPUFLAGS) $(OPT) -g -std=gnu++11 -fno-exceptions -fno-rtti -fno-threadsafe-statics $(GC_FLAGS) -I$(WK)/include -c -o $@ $<
 $(B)/fe/%.o: $(FE)/%.cpp $(wildcard $(FE)/*.h) $(wildcard $(PK)/src/*.h)
 	@mkdir -p $(B)/fe
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
@@ -141,13 +154,13 @@ $(B)/%.o: %.cpp $(wildcard *.h) $(wildcard $(FE)/*.h) $(wildcard $(PK)/src/*.h)
 $(B)/pk/pk_ra.o: PK_EXTRA_INC := $(RA_INC)
 $(B)/pk/%.o: $(PK)/src/%.cpp $(wildcard $(PK)/src/*.h)
 	@mkdir -p $(B)/pk
-	$(CXX) $(CPUFLAGS) $(OPT) -g -std=gnu++14 -w -fno-strict-aliasing -fno-rtti -D__vita__ -I$(PK)/src -I$(PK)/vita $(PK_EXTRA_INC) -c -o $@ $<
+	$(CXX) -MMD -MP $(CPUFLAGS) $(OPT) -g -std=gnu++14 -w -fno-strict-aliasing -fno-rtti -fno-exceptions -fno-threadsafe-statics $(GC_FLAGS) -D__vita__ -I$(PK)/src -I$(PK)/vita $(PK_EXTRA_INC) -c -o $@ $<
 $(B)/gp/%.o: $(GP)/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(NETPLAY_INC) $(NETPLAY_ND_DEFS) -DVITA -c -o $@ $<
 $(B)/pk/pk_link_net.o: $(PK)/src/pk_link_net.cpp $(wildcard $(PK)/src/*.h)
 	@mkdir -p $(B)/pk
-	$(CXX) $(CPUFLAGS) $(OPT) -g -std=gnu++14 -w -fno-strict-aliasing -fno-rtti -MMD -MP -D__vita__ -I$(PK)/src -I$(PK)/vita $(NETPLAY_INC) $(NETPLAY_ND_DEFS) -c -o $@ $<
+	$(CXX) -MMD -MP $(CPUFLAGS) $(OPT) -g -std=gnu++14 -w -fno-strict-aliasing -fno-rtti -fno-exceptions -fno-threadsafe-statics $(GC_FLAGS) -D__vita__ -I$(PK)/src -I$(PK)/vita $(NETPLAY_INC) $(NETPLAY_ND_DEFS) -c -o $@ $<
 $(B)/netplay.o: netplay.cpp netplay.h $(wildcard $(FE)/*.h) $(wildcard $(PK)/src/*.h)
 	@mkdir -p $(B)
 	$(CXX) -MMD -MP $(CXXFLAGS) $(NETPLAY_INC) $(NETPLAY_ND_DEFS) -c -o $@ $<
@@ -156,10 +169,13 @@ $(B)/pk/pk_ra_plat_vita.o: $(PK)/vita/pk_ra_plat_vita.c $(PK)/src/pk_ra_plat.h
 	$(CC) $(CFLAGS) -I$(PK)/src -c -o $@ $<
 $(B)/pk/pk_gfx_vita.o: $(PK)/vita/pk_gfx_vita.cpp $(wildcard $(PK)/vita/*.h) $(PK)/src/pk_gfx.h
 	@mkdir -p $(B)/pk
-	$(CXX) $(CPUFLAGS) $(OPT) -g -std=gnu++14 -w -fno-strict-aliasing -fno-rtti -D__vita__ -I$(PK)/src -I$(PK)/vita -I$(V2D)/include -c -o $@ $<
+	$(CXX) -MMD -MP $(CPUFLAGS) $(OPT) -g -std=gnu++14 -w -fno-strict-aliasing -fno-rtti -fno-exceptions -fno-threadsafe-statics $(GC_FLAGS) -D__vita__ -I$(PK)/src -I$(PK)/vita -I$(V2D)/include -c -o $@ $<
 $(B)/pk/pk_stdio_lock.o: $(PK)/vita/pk_stdio_lock.c
 	@mkdir -p $(B)/pk
 	$(CC) $(CFLAGS) -c -o $@ $<
+$(B)/pk/pk_neon_memops.o: $(PK)/vita/pk_neon_memops.c
+	@mkdir -p $(B)/pk
+	$(CC) $(CFLAGS) -O3 -fno-tree-loop-distribute-patterns -c -o $@ $<
 $(B)/v2d/%.o: $(V2D)/source/%.c
 	@mkdir -p $(B)/v2d
 	$(CC) $(CFLAGS) -c -o $@ $<

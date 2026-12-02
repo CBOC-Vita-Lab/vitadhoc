@@ -34,13 +34,14 @@ PK  := ../../playerkit
 WK  := ../../widekit
 INC := -I$(WK)/include -I$(CORE) -I$(CORE)/apu -I$(CORE)/apu/bapu -I$(FE) -I$(FE)/third_party/stb -I$(V2D)/include -I$(PK)/src -I$(PK)/vita
 OPT ?= -O3
-CXXFLAGS := -MMD -MP $(CPUFLAGS) $(OPT) -g -std=gnu++14 -w -fno-strict-aliasing -fno-rtti -fno-exceptions $(CORE_DEFS) $(INC)
-CFLAGS   := -MMD -MP $(CPUFLAGS) -O2 -g -w -DVITA2D_NO_PGF -D__vita__ -I$(V2D)/include
+GC_FLAGS := -fno-unwind-tables -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections
+CXXFLAGS := -MMD -MP $(CPUFLAGS) $(OPT) -g -std=gnu++14 -w -fno-strict-aliasing -fno-rtti -fno-exceptions -fno-threadsafe-statics $(GC_FLAGS) $(CORE_DEFS) $(INC)
+CFLAGS   := -MMD -MP $(CPUFLAGS) -O2 -g -w $(GC_FLAGS) -DVITA2D_NO_PGF -D__vita__ -I$(V2D)/include
 # RetroAchievements (playerkit/ra.mk): pk_ra, the rcheevos client and ra_http.c: MIT code only (check-ra says so)
 RA_GP     := ../../gpsp/vita
 RA_OBJDIR := $(B)/ra
 RA_CC     = $(CC)
-RA_CFLAGS = -MMD -MP $(CPUFLAGS) -O2 -g -w -D__vita__
+RA_CFLAGS = -MMD -MP $(CPUFLAGS) -O2 -g -w $(GC_FLAGS) -D__vita__
 include $(PK)/ra.mk
 .DEFAULT_GOAL := all
 
@@ -67,6 +68,19 @@ ifeq ($(STDIO_LOCK),1)
 PK_OBJS += $(B)/pk/pk_stdio_lock.o
 STDIO_LOCK_LD := -Wl,--wrap=__sfp -Wl,--wrap=__sfp_lock_acquire -Wl,--wrap=__sfp_lock_release
 endif
+# ARMv7 NEON memcpy/memmove/memset wrappers (playerkit/vita/pk_neon_memops.c, MIT).
+NEON_MEMOPS ?= 1
+ifeq ($(NEON_MEMOPS),1)
+PK_OBJS += $(B)/pk/pk_neon_memops.o
+NEON_MEMOPS_LD := -Wl,--wrap=memcpy -Wl,--wrap=memmove -Wl,--wrap=memset
+endif
+LINK_STAMP := $(B)/.linkflags
+$(LINK_STAMP): FORCE
+	@mkdir -p $(B)
+	@printf '%s\n' '$(STDIO_LOCK_LD) | $(NEON_MEMOPS_LD)' > $@.new
+	@cmp -s $@.new $@ || cp $@.new $@
+	@rm -f $@.new
+FORCE:
 V2D_OBJS  := $(B)/v2d/vita2d.o $(B)/v2d/vita2d_draw.o $(B)/v2d/vita2d_texture.o $(B)/v2d/utils.o
 SHADERS   := $(wildcard $(V2D)/shader/*_gxp.o)
 
@@ -90,7 +104,7 @@ CHECK_WEAK = @w="$$($(NM) $(1) | awk '$$1 == "w" || $$1 == "v" { print $$2 }' | 
 	if [ -n "$$w" ]; then echo "weak undefined in $(1), not on the allowlist (snes/vita/Makefile WEAK_OK): $$w"; rm -f $(1); exit 1; fi
 
 SNES_OBJS := $(CORE_OBJS) $(RCOPY_OBJS) $(FE_OBJS) $(NP_OBJS) $(WK_OBJS) $(PK_OBJS) $(V2D_OBJS) $(SHADERS)
-LINK_ELF = $(CXX) $(CPUFLAGS) -Wl,-q -Wl,-Map=$(B)/snes.map $(STDIO_LOCK_LD) -o $(B)/snes.elf $(SNES_OBJS) $(1) $(LIBS)
+LINK_ELF = $(CXX) $(CPUFLAGS) -Wl,-q -Wl,--gc-sections -Wl,-u,sceUserMainThreadStackSize -Wl,-u,_newlib_heap_size_user -Wl,-Map=$(B)/snes.map $(STDIO_LOCK_LD) $(NEON_MEMOPS_LD) -o $(B)/snes.elf $(SNES_OBJS) $(1) $(LIBS)
 
 # LICENCE CHECK: the player must not link the main app's Game Boy link (third-party GPL-2.0 from the GBAdhoc project):
 # not in the object list, not in the linker's map, and none of its symbols defined in the program. The build fails if one is.
@@ -115,7 +129,7 @@ check-ra:
 	if grep -l 'GPL-2.0-only\|GNU General Public' $(RA_SRCS) $(PK)/src/pk_ra.cpp $(PK)/src/pk_ra.h >/dev/null 2>&1; then echo "a GPL-only file is in the RetroAchievements list"; exit 1; fi; \
 	echo "check-ra: $(words $(RA_SRCS)) MIT files from gpsp/ for RetroAchievements (ra_http.c dual MIT OR GPL-2.0-or-later taken as MIT, the rcheevos client), ra_vita.c not linked, link map clean"
 
-$(B)/snes.elf: $(CORE_OBJS) $(RCOPY_OBJS) $(FE_OBJS) $(NP_OBJS) $(WK_OBJS) $(PK_OBJS) $(V2D_OBJS) $(SHADERS)
+$(B)/snes.elf: $(CORE_OBJS) $(RCOPY_OBJS) $(FE_OBJS) $(NP_OBJS) $(WK_OBJS) $(PK_OBJS) $(V2D_OBJS) $(SHADERS) $(LINK_STAMP)
 	$(call LINK_ELF,)
 	$(call CHECK_WEAK,$@)
 	$(call CHECK_LICENCE,$@)
@@ -135,7 +149,7 @@ $(B)/snes.velf: $(B)/snes.elf $(B)/elfpad.o
 	$(VITASDK)/bin/vita-elf-create $< $@ > $(B)/elf-create.log 2>&1 || \
 	  { grep -q 'segment 1 overlaps' $(B)/elf-create.log && \
 	    echo "  no room for the SCE data behind segment 0 ($$(grep -o "Cannot allocate [0-9]* bytes" $(B)/elf-create.log); text ends at $$($(PREFIX)readelf -lW $< | awk '$$1 == "LOAD" && n++ == 0 { printf "%x", $$3 + $$6 }'), next segment at 64 KiB boundary): linking again with 8 KiB of padding" && \
-	    $(call LINK_ELF,$(B)/elfpad.o) && \
+	    $(call LINK_ELF,-Xlinker -u -Xlinker snes_elf_pad $(B)/elfpad.o) && \
 	    $(VITASDK)/bin/vita-elf-create $< $@; } || { cat $(B)/elf-create.log; exit 1; }
 
 $(B)/snes.bin: $(B)/snes.velf
@@ -165,7 +179,7 @@ $(B)/netplay.o: netplay.cpp netplay.h $(wildcard $(PK)/src/*.h)
 	$(CXX) -MMD -MP $(CXXFLAGS) $(NETPLAY_INC) $(NETPLAY_ND_DEFS) -c -o $@ $<
 $(B)/gp/%.o: $(GP)/%.c
 	@mkdir -p $(dir $@)
-	$(CC) -MMD -MP $(CPUFLAGS) -O2 -g -Wall -Wextra -DVITA $(NETPLAY_INC) $(NETPLAY_ND_DEFS) -c -o $@ $<
+	$(CC) -MMD -MP $(CPUFLAGS) -O2 -g -Wall -Wextra $(GC_FLAGS) -DVITA $(NETPLAY_INC) $(NETPLAY_ND_DEFS) -c -o $@ $<
 $(B)/pk/pk_link_net.o: $(PK)/src/pk_link_net.cpp $(wildcard $(PK)/src/*.h)
 	@mkdir -p $(dir $@)
 	$(CXX) -MMD -MP $(CXXFLAGS) $(NETPLAY_INC) $(NETPLAY_ND_DEFS) -c -o $@ $<
@@ -180,7 +194,7 @@ $(B)/player.o: player.cpp player.h $(FE)/host.h $(wildcard $(PK)/src/*.h)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 $(B)/wk/%.o: $(WK)/src/%.cpp $(wildcard $(WK)/include/*.h) $(wildcard $(WK)/src/*.h)
 	@mkdir -p $(B)/wk
-	$(CXX) $(CPUFLAGS) $(OPT) -g -std=gnu++11 -fno-exceptions -fno-rtti -I$(WK)/include -c -o $@ $<
+	$(CXX) -MMD -MP $(CPUFLAGS) $(OPT) -g -std=gnu++11 -fno-exceptions -fno-rtti -fno-threadsafe-statics $(GC_FLAGS) -I$(WK)/include -c -o $@ $<
 $(B)/pk/pk_ra.o: PK_EXTRA_INC := $(RA_INC)
 $(B)/pk/%.o: $(PK)/src/%.cpp $(wildcard $(PK)/src/*.h)
 	@mkdir -p $(B)/pk
@@ -194,6 +208,9 @@ $(B)/pk/pk_gfx_vita.o: $(PK)/vita/pk_gfx_vita.cpp $(wildcard $(PK)/vita/*.h) $(P
 $(B)/pk/pk_stdio_lock.o: $(PK)/vita/pk_stdio_lock.c
 	@mkdir -p $(B)/pk
 	$(CC) $(CFLAGS) -c -o $@ $<
+$(B)/pk/pk_neon_memops.o: $(PK)/vita/pk_neon_memops.c
+	@mkdir -p $(B)/pk
+	$(CC) $(CFLAGS) -O3 -fno-tree-loop-distribute-patterns -c -o $@ $<
 $(B)/v2d/%.o: $(V2D)/source/%.c
 	@mkdir -p $(B)/v2d
 	$(CC) $(CFLAGS) -c -o $@ $<
@@ -202,4 +219,4 @@ $(B)/v2d/%.o: $(V2D)/source/%.c
 
 clean:
 	rm -rf $(B)
-.PHONY: all clean check-ra
+.PHONY: all clean check-ra FORCE

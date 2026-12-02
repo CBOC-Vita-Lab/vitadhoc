@@ -34,7 +34,8 @@ TARGET ?= host
 ifeq ($(TARGET),vita)
 VITASDK ?= /opt/vitasdk
 CROSS := $(VITASDK)/bin/arm-vita-eabi-
-CPUFLAGS := -marm -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard
+CPUFLAGS := -marm -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard \
+	-fno-unwind-tables -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections
 CORE_DEFS += -D__vita__
 endif
 ifeq ($(TARGET),armhf)

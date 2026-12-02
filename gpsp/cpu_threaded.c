@@ -509,23 +509,73 @@ static void smcr_patch_sync(void);
 #if defined(GPSP_DCACHE) && GPSP_DCACHE
 #define ADC_BITS 10
 #define ADC_SIZE (1u << ADC_BITS)
+#define ADC_RAM_TRACK_MAX 256
 uintptr_t adc_table_arm[ADC_SIZE * 2];     /* {key, entry} pairs (arm_stub.S) */
 uintptr_t adc_table_thumb[ADC_SIZE * 2];
 u32 adc_hits;                              /* counted by the stub */
 u32 dispatch_cache_on = 1;
+static u16 adc_ram_idx[2][ADC_RAM_TRACK_MAX];
+static u16 adc_ram_n[2];
+static u8  adc_ram_over[2];
 static void adc_clear(void)
 {
   memset(adc_table_arm, 0xFF, sizeof(adc_table_arm));
   memset(adc_table_thumb, 0xFF, sizeof(adc_table_thumb));
+  adc_ram_n[0] = adc_ram_n[1] = 0;
+  adc_ram_over[0] = adc_ram_over[1] = 0;
+}
+/* Invalidate only RAM (EWRAM/IWRAM) entries on RAM-only / SMC flushes so hot
+ * ROM bx lr / pop {pc} targets survive SMC storms without full 16 KiB wipes. */
+static void adc_clear_ram(void)
+{
+  u32 m;
+  for (m = 0; m < 2; m++) {
+    uintptr_t *tbl = m ? adc_table_thumb : adc_table_arm;
+    if (adc_ram_over[m]) {
+      u32 i;
+      for (i = 0; i < ADC_SIZE; i++) {
+        u32 r = (u32)(tbl[i * 2] >> 24);
+        if (r == 2 || r == 3) {
+          tbl[i * 2]     = ~(uintptr_t)0;
+          tbl[i * 2 + 1] = ~(uintptr_t)0;
+        }
+      }
+    } else {
+      u32 k, n = adc_ram_n[m];
+      for (k = 0; k < n; k++) {
+        u32 idx = adc_ram_idx[m][k];
+        u32 r = (u32)(tbl[idx * 2] >> 24);
+        if (r == 2 || r == 3) {
+          tbl[idx * 2]     = ~(uintptr_t)0;
+          tbl[idx * 2 + 1] = ~(uintptr_t)0;
+        }
+      }
+    }
+    adc_ram_n[m] = 0;
+    adc_ram_over[m] = 0;
+  }
 }
 void gpsp_dispatch_cache_set(u32 on)
 {
   dispatch_cache_on = on ? 1 : 0;
   adc_clear();
 }
-#define ADC_CLEAR() adc_clear()
+#define ADC_CLEAR()     adc_clear()
+#define ADC_CLEAR_RAM() adc_clear_ram()
 #else
-#define ADC_CLEAR() do { } while (0)
+#define ADC_CLEAR()     do { } while (0)
+#define ADC_CLEAR_RAM() do { } while (0)
+#endif
+
+#if defined(GPSP_LAZY_EXITS)
+#define RAM_ISLAND_CARVE (64u * 1024u)
+static u8 *ram_island_base, *ram_island_end;
+static u8 *ram_island_ptr, *ram_island_sync_ptr;
+static u32 ram_code_gen;
+static void ram_island_sync(void);
+#define RAM_ISLAND_SYNC() ram_island_sync()
+#else
+#define RAM_ISLAND_SYNC() do { } while (0)
 #endif
 
 /* Cache invalidation */
@@ -663,6 +713,17 @@ struct { u32 rom_pub, ram_pub, calls, lines; } jit_legacy_stats;
   }
 #endif
 
+#if defined(GPSP_LAZY_EXITS)
+static void ram_island_sync(void)
+{
+    if (ram_island_sync_ptr < ram_island_ptr) {
+        JCTR_SYNC(ram_island_sync_ptr, ram_island_ptr);
+        platform_cache_sync(ram_island_sync_ptr, ram_island_ptr);
+        ram_island_sync_ptr = ram_island_ptr;
+    }
+}
+#endif
+
 #ifndef JIT_CODE_DISCIPLINE
 /* The ARM lookup's normal success path keeps the RANGED sync.  The bisection
  * (docs/RESIDENT-ICACHE-FIX.md) cured the derail with a whole I-cache
@@ -696,6 +757,7 @@ static void translate_icache_sync_ranged(void) {
         platform_cache_sync(last_ram_translation_ptr, ram_translation_ptr);
         last_ram_translation_ptr = ram_translation_ptr;
     }
+    RAM_ISLAND_SYNC();
     SMCR_PATCH_SYNC();
 }
 #endif
@@ -793,6 +855,7 @@ void translate_icache_sync() {
         platform_cache_sync(last_ram_translation_ptr, ram_translation_ptr);
         last_ram_translation_ptr = ram_translation_ptr;
     }
+    RAM_ISLAND_SYNC();
     SMCR_PATCH_SYNC();
 #endif
 }
@@ -3498,6 +3561,7 @@ typedef struct
   u8 *branch_source;
   u32 branch_target;
   u32 thumb;
+  s32 smcr_exit_idx;
 } deferred_exit_type;
 
 static deferred_exit_type *deferred_exits = NULL;
@@ -3509,8 +3573,8 @@ u32 xlat_deferred_max = 0;           /* deepest the queue got (diagnostic) */
 u8 function_cc *block_lookup_translate_arm(u32 pc);
 u8 function_cc *block_lookup_translate_thumb(u32 pc);
 
-static bool defer_external_exit(u8 *branch_source, u32 branch_target,
- u32 thumb)
+static bool defer_external_exit_ex(u8 *branch_source, u32 branch_target,
+ u32 thumb, s32 smcr_exit_idx)
 {
   if(deferred_exit_count == deferred_exit_capacity)
   {
@@ -3527,10 +3591,17 @@ static bool defer_external_exit(u8 *branch_source, u32 branch_target,
   deferred_exits[deferred_exit_count].branch_source = branch_source;
   deferred_exits[deferred_exit_count].branch_target = branch_target;
   deferred_exits[deferred_exit_count].thumb = thumb;
+  deferred_exits[deferred_exit_count].smcr_exit_idx = smcr_exit_idx;
   deferred_exit_count++;
   if(deferred_exit_count > xlat_deferred_max)
     xlat_deferred_max = deferred_exit_count;
   return true;
+}
+
+static bool defer_external_exit(u8 *branch_source, u32 branch_target,
+ u32 thumb)
+{
+  return defer_external_exit_ex(branch_source, branch_target, thumb, -1);
 }
 
 /* LAZY EXITS (vita.ini jit_lazy_exits / jit_lazy_budget, ARM back end).
@@ -3615,6 +3686,7 @@ static int lz_try_island(u8 *src, u32 target, u32 thumb)
   lz_islands++;
   return 1;
 }
+static int lz_try_ram_exit(u8 *src, u32 target, u32 thumb, s32 exit_idx);
 #else
 #define LZ_NOTE_BLOCK() do { } while (0)
 #define LZ_TOP_BEGIN()  do { } while (0)
@@ -3630,17 +3702,22 @@ static bool process_deferred_exits(void)
     u8 *branch_source;
     u32 branch_target;
     u32 thumb;
+    s32 smcr_exit_idx;
     u8 *translation_target;
 
     deferred_exit_count--;
     branch_source = deferred_exits[deferred_exit_count].branch_source;
     branch_target = deferred_exits[deferred_exit_count].branch_target;
     thumb         = deferred_exits[deferred_exit_count].thumb;
+    smcr_exit_idx = deferred_exits[deferred_exit_count].smcr_exit_idx;
 
 #if defined(GPSP_LAZY_EXITS)
     if(branch_target != 0x00000008 &&
-       lz_try_island(branch_source, branch_target, thumb))
+       (lz_try_island(branch_source, branch_target, thumb) ||
+        lz_try_ram_exit(branch_source, branch_target, thumb, smcr_exit_idx)))
       continue;
+#else
+    (void)smcr_exit_idx;
 #endif
     if(branch_target == 0x00000008)
       translation_target = bios_swi_entrypoint;
@@ -3814,7 +3891,14 @@ typedef struct
   u32 s_in;       /* the last instruction's update_cycles BEFORE the scan */
 } smcr_desc;
 
-typedef struct { u32 off; u32 target; } smcr_exit;
+typedef struct
+{
+  u32 off;
+  u32 target;
+#if defined(GPSP_LAZY_EXITS)
+  u32 island;     /* 1 + offset from ram_island_base, or 0 if not allocated */
+#endif
+} smcr_exit;
 
 static smcr_desc *smcr_d;  static u32 smcr_nd, smcr_capd;
 static u8 *smcr_srcb;      static u32 smcr_nsrc, smcr_capsrc;
@@ -3887,8 +3971,15 @@ static u32 smcr_xn;
 #define SMCR_SWAP 4112      /* >= MAX_BLOCK_SIZE * 4, checked below */
 static struct { u8 *src; u32 target; } smcr_xbuf[SMCR_XBUF];
 
+#if defined(GPSP_LAZY_EXITS)
+#define SMCR_ROM_SIZE \
+  (smcr_on ? rom_translation_cache_size - SMC_RANGE_CARVE \
+           : (ram_island_base ? rom_translation_cache_size - RAM_ISLAND_CARVE \
+                              : rom_translation_cache_size))
+#else
 #define SMCR_ROM_SIZE \
   (smcr_on ? rom_translation_cache_size - SMC_RANGE_CARVE : rom_translation_cache_size)
+#endif
 
 static inline u32 smcr_hashf(u32 key)
 {
@@ -4167,6 +4258,10 @@ static void smcr_full_flush(void)
   smcr_flush_tags();
   smcr_drop_all();
   ARM_MEM_PC_RESET_RAM();
+#if defined(GPSP_LAZY_EXITS)
+  ram_island_ptr = ram_island_sync_ptr = ram_island_base;
+  ram_code_gen++;
+#endif
   last_ram_translation_ptr = smcr_base;
   ram_translation_ptr = smcr_base;
 }
@@ -4205,6 +4300,13 @@ static void smcr_reclaim(void)
     len = d.end - (d.key & ~1u) + d.nins;
     memmove(smcr_srcb + src, smcr_srcb + d.src, len);
     memmove(smcr_x + x, smcr_x + d.exits, d.n_exits * sizeof(smcr_exit));
+#if defined(GPSP_LAZY_EXITS)
+    {
+      u32 k;
+      for (k = 0; k < d.n_exits; k++)
+        smcr_x[x + k].island = 0;
+    }
+#endif
     d.src = src;
     d.exits = x;
     d.code = SMCR_NOCODE;
@@ -4226,6 +4328,10 @@ static void smcr_reclaim(void)
   smcr_np = smcr_pover = 0;
   smcr_pmin = smcr_pmax = NULL;
   ARM_MEM_PC_RESET_RAM();
+#if defined(GPSP_LAZY_EXITS)
+  ram_island_ptr = ram_island_sync_ptr = ram_island_base;
+  ram_code_gen++;
+#endif
   last_ram_translation_ptr = smcr_base;
   ram_translation_ptr = smcr_base;
 }
@@ -4235,7 +4341,11 @@ static void smcr_depth0(void)
 {
   if (ram_tagtable_bottom() - ram_translation_ptr < (ptrdiff_t)SMCR_RESERVE ||
       smcr_nd > SMCR_CAP_DESC || smcr_nsrc > SMCR_CAP_SRC ||
-      smcr_nx > SMCR_CAP_EXITS)
+      smcr_nx > SMCR_CAP_EXITS
+#if defined(GPSP_LAZY_EXITS)
+      || (ram_island_end && (ram_island_end - ram_island_ptr) < 4096)
+#endif
+     )
     smcr_reclaim();
   if (smcr_verify_on && !(++smcr_lookups & 255))
     smcr_verify_state("lookup");
@@ -4382,8 +4492,12 @@ static u32 smcr_translate(u32 pc, u32 thumb, u32 redo)
       return 0;
     }
     r->code = (u32)(start - smcr_base);
-    for (i = 0; i < smcr_xn; i++)
+    for (i = 0; i < smcr_xn; i++) {
       smcr_x[r->exits + i].off = (u32)(smcr_xbuf[i].src - start);
+#if defined(GPSP_LAZY_EXITS)
+      smcr_x[r->exits + i].island = 0;
+#endif
+    }
     return redo;
   }
 
@@ -4431,6 +4545,9 @@ static u32 smcr_translate(u32 pc, u32 thumb, u32 redo)
     for (i = 0; i < smcr_xn; i++) {
       smcr_x[smcr_nx + i].off = (u32)(smcr_xbuf[i].src - start);
       smcr_x[smcr_nx + i].target = smcr_xbuf[i].target;
+#if defined(GPSP_LAZY_EXITS)
+      smcr_x[smcr_nx + i].island = 0;
+#endif
     }
     smcr_nx += smcr_xn;
     d->next = smcr_hash[h];
@@ -4482,7 +4599,8 @@ static int smcr_push_exits(const smcr_desc *d, u32 thumb)
   u8 *code = smcr_base + d->code;
   for (i = (s32)d->n_exits - 1; i >= 0; i--) {
     const smcr_exit *x = &smcr_x[d->exits + i];
-    if (!defer_external_exit(code + x->off, x->target, thumb))
+    if (!defer_external_exit_ex(code + x->off, x->target, thumb,
+                                (s32)(d->exits + (u32)i)))
       return 0;
   }
   return 1;
@@ -4634,8 +4752,26 @@ static void smcr_apply(void)
   ARM_MEM_PC_RESET_RAM();
   smcr_vptr = 0;          /* init and flush both restart the RAM cache */
   smcr_on = want;
+#if defined(GPSP_LAZY_EXITS)
+  if (rom_translation_cache && ram_translation_cache &&
+      ram_translation_cache == rom_translation_cache +
+                               rom_translation_cache_size &&
+      rom_translation_cache_size >= 4 * SMC_RANGE_CARVE) {
+    ram_island_base = want ? ram_translation_cache - SMC_RANGE_CARVE
+                           : ram_translation_cache - RAM_ISLAND_CARVE;
+    ram_island_end  = ram_island_base + RAM_ISLAND_CARVE;
+  } else {
+    ram_island_base = ram_island_end = NULL;
+  }
+  ram_island_ptr = ram_island_sync_ptr = ram_island_base;
+  ram_code_gen++;
+  smcr_base = want ? (ram_island_end ? ram_island_end
+                                     : ram_translation_cache - SMC_RANGE_CARVE)
+                   : ram_translation_cache;
+#else
   smcr_base = want ? ram_translation_cache - SMC_RANGE_CARVE
                    : ram_translation_cache;
+#endif
   if (want) {
     ram_translation_ptr = smcr_base;
     last_ram_translation_ptr = smcr_base;
@@ -4762,10 +4898,11 @@ static void smcr_verify_revival(u32 idx, u32 thumb)
   platform_cache_sync(code, code + d.s_total);
 }
 
-/* WP3's dispatch cache, when built, is emptied with every flush. */
+/* WP3's dispatch cache, when built, invalidates only RAM entries on RAM-only
+ * flushes so cached ROM indirect targets survive SMC storms. */
 static void smcr_dc_clear(void)
 {
-  ADC_CLEAR();
+  ADC_CLEAR_RAM();
 }
 /* Hooks in translate_block_* (locals: translation_ptr, block_end_pc, the
  * external exits).  SMCR_REAL(): emitting for smcr_translate. */
@@ -4827,6 +4964,87 @@ static void smcr_dc_clear(void)
 #define SMCR_CODE_WRITE_FLUSH(k)      flush_translation_cache_ram()
 #define SMCR_FULL_FLUSH_HOOK()        do { } while (0)
 #endif /* SMC_RANGE */
+
+#if defined(GPSP_LAZY_EXITS)
+/* Lazy RAM exits: when a RAM block has an exit to an untranslated/unrevived
+ * RAM target (not live in the current generation), point the exit at a small
+ * reusable 20-byte island in [ram_island_base, ram_island_end) instead of
+ * eagerly translating and re-tagging the target.  Eliminates 16x SMC trap
+ * cascades in Nintendo m4a/mp2k SoundMainRAM (where a 16-STM patching loop
+ * writes into its fallthrough mixing loop) and works identically in both
+ * smc_partial=0 and smc_partial=1 modes. */
+static int lz_try_ram_exit(u8 *src, u32 target, u32 thumb, s32 exit_idx)
+{
+  u32 region = GBA_PC(target) >> 24;
+  u8 *ram_lo = ram_translation_cache;
+  u8 *ram_hi = ram_translation_cache + ram_translation_cache_size;
+  u8 *island = NULL;
+  if (!jit_lazy_exits || !ram_island_base)
+    return 0;
+  if (region != 2 && region != 3)
+    return 0;
+#if defined(SMC_RANGE) && SMC_RANGE
+  if (smcr_on)
+    ram_lo = smcr_base;
+#endif
+  if (src < ram_lo || src >= ram_hi)
+    return 0;
+  {
+    u32 c = GBA_PC(target) & (thumb ? ~1u : ~3u);
+    u16 *tagp;
+#if !defined(GPSP_NO_RAM_MIRROR_FIX)
+    c &= (region == 2) ? 0x0203FFFFu : 0x03007FFFu;
+#endif
+    tagp = (region == 2) ? (u16 *)(ewram + (c & 0x3FFFF) + 0x40000)
+                         : (u16 *)(iwram + (c & 0x7FFF));
+    if (VALID_TAG(*tagp)) {
+      ramtag_type *te = get_ram_tag(*tagp);
+      if (thumb ? te->offset_thumb : te->offset_arm)
+        return 0; /* already live in current generation: link directly */
+    }
+  }
+#if defined(SMC_RANGE) && SMC_RANGE
+  if (smcr_on && exit_idx >= 0) {
+    smcr_exit *x = &smcr_x[exit_idx];
+    if (x->island) {
+      island = ram_island_base + (x->island - 1);
+    } else {
+      u8 *translation_ptr;
+      if (ram_island_ptr + LAZY_ISLAND_BYTES > ram_island_end)
+        return 0;
+      island = ram_island_ptr;
+      translation_ptr = ram_island_ptr;
+      if (thumb) { generate_lazy_exit_island(thumb, target, src); }
+      else       { generate_lazy_exit_island(arm, target, src); }
+      ram_island_ptr = translation_ptr;
+      x->island = (u32)(island - ram_island_base) + 1;
+      lz_islands++;
+    }
+    {
+      u32 before[2];
+      memcpy(before, src, sizeof(before));
+      JIT_PATCH_BRANCH(src, island);
+      smcr_patch_note(src, before);
+    }
+    return 1;
+  }
+#else
+  (void)exit_idx;
+#endif
+  if (ram_island_ptr + LAZY_ISLAND_BYTES > ram_island_end)
+    return 0;
+  island = ram_island_ptr;
+  {
+    u8 *translation_ptr = ram_island_ptr;
+    if (thumb) { generate_lazy_exit_island(thumb, target, src); }
+    else       { generate_lazy_exit_island(arm, target, src); }
+    ram_island_ptr = translation_ptr;
+  }
+  JIT_PATCH_BRANCH(src, island);
+  lz_islands++;
+  return 1;
+}
+#endif
 
 #if defined(ARM_ARCH)
 /* Cold sorted per-cache side tables mapping host LR (return address after a
@@ -5086,6 +5304,8 @@ u8 function_cc *block_lookup_translate_##type(u32 pc)                         \
     case 0x8 ... 0xD:                                                         \
     {                                                                         \
       u32 key = pc | thumb;                                                   \
+      if (pcregion >= 0x8)                                                    \
+        gbp_note_rom_exec();                                                  \
       u32 hash_target = ((key * 2654435761U) >> (32 - ROM_BRANCH_HASH_BITS))  \
                                               & (ROM_BRANCH_HASH_SIZE - 1);   \
                                                                               \
@@ -5633,6 +5853,15 @@ static void adc_put(u32 thumb, u32 pc, u8 *ret)
     return;
   tbl = thumb ? adc_table_thumb : adc_table_arm;
   idx = (key >> (thumb ? 1 : 2)) & (ADC_SIZE - 1);
+  if (region == 2 || region == 3) {
+    u32 prev_reg = (u32)(tbl[idx * 2] >> 24);
+    if (prev_reg != 2 && prev_reg != 3) {
+      if (adc_ram_n[thumb] < ADC_RAM_TRACK_MAX)
+        adc_ram_idx[thumb][adc_ram_n[thumb]++] = (u16)idx;
+      else
+        adc_ram_over[thumb] = 1;
+    }
+  }
   tbl[idx * 2 + 1] = (uintptr_t)ret;
   tbl[idx * 2] = key;
   JCTR(15);
@@ -5679,32 +5908,65 @@ u8 function_cc *block_lookup_address_arm(u32 pc)
  * that is being refilled), when the answer is not a block of the ROM cache's
  * translated area (BADJUMP recovery answers the BIOS stub), or when the
  * switch has been turned off. */
-static void lz_link(u8 *src, u8 *ret, u32 gen)
+static void lz_link(u8 *src, u8 *ret, u32 rgen, u32 cgen, u32 vgen)
 {
-  if (!jit_lazy_exits || gen != rom_flush_gen || !ret ||
-      ret == BLOCK_LOOKUP_UNMAPPABLE ||
-      ret < rom_translation_cache + rom_cache_watermark ||
-      ret >= rom_translation_ptr ||
-      src < rom_translation_cache + rom_cache_watermark ||
-      src >= rom_translation_ptr)
+  if (!jit_lazy_exits || !ret || ret == BLOCK_LOOKUP_UNMAPPABLE)
     return;
-  generate_branch_patch_unconditional(src, ret);
-  JCTR_SYNC(src, src + 8);
-  platform_cache_sync(src, src + 8);
-  lz_resolved++;
+  if (src >= rom_translation_cache + rom_cache_watermark &&
+      src < rom_translation_ptr) {
+    if (rgen != rom_flush_gen ||
+        ret < rom_translation_cache + rom_cache_watermark ||
+        ret >= rom_translation_ptr)
+      return;
+    JIT_PATCH_BRANCH(src, ret);
+    JCTR_SYNC(src, src + 8);
+    platform_cache_sync(src, src + 8);
+    lz_resolved++;
+    return;
+  }
+  {
+    u8 *ram_lo = ram_translation_cache;
+    u32 cur_vgen = 0;
+#if defined(SMC_RANGE) && SMC_RANGE
+    if (smcr_on) {
+      ram_lo = smcr_base;
+      cur_vgen = smcr_vgen;
+    }
+#endif
+    if (cgen != ram_code_gen || vgen != cur_vgen ||
+        src < ram_lo || src >= ram_translation_ptr ||
+        ret < ram_lo || ret >= ram_translation_ptr)
+      return;
+    JIT_PATCH_BRANCH(src, ret);
+    JCTR_SYNC(src, src + 8);
+    platform_cache_sync(src, src + 8);
+    lz_resolved++;
+  }
 }
 u8 function_cc *block_lookup_address_lazy_arm(u32 pc, u8 *src)
 {
-  u32 gen = rom_flush_gen;
+  u32 rgen = rom_flush_gen;
+  u32 cgen = ram_code_gen;
+#if defined(SMC_RANGE) && SMC_RANGE
+  u32 vgen = smcr_on ? smcr_vgen : 0;
+#else
+  u32 vgen = 0;
+#endif
   u8 *ret = block_lookup_address_arm(pc);
-  lz_link(src, ret, gen);
+  lz_link(src, ret, rgen, cgen, vgen);
   return ret;
 }
 u8 function_cc *block_lookup_address_lazy_thumb(u32 pc, u8 *src)
 {
-  u32 gen = rom_flush_gen;
+  u32 rgen = rom_flush_gen;
+  u32 cgen = ram_code_gen;
+#if defined(SMC_RANGE) && SMC_RANGE
+  u32 vgen = smcr_on ? smcr_vgen : 0;
+#else
+  u32 vgen = 0;
+#endif
   u8 *ret = block_lookup_address_thumb(pc);
-  lz_link(src, ret, gen);
+  lz_link(src, ret, rgen, cgen, vgen);
   return ret;
 }
 #endif
@@ -6280,6 +6542,7 @@ static inline int entry_gate_has(u32 pc)
                                                                               \
     if(type##_exit_point)                                                     \
     {                                                                         \
+      bool ram_back_branch = false;                                           \
       /* Branch/branch with link */                                           \
       if(type##_opcode_branch)                                                \
       {                                                                       \
@@ -6287,6 +6550,9 @@ static inline int entry_gate_has(u32 pc)
         type##_branch_target();                                               \
         block_exits[block_exit_position].branch_target = branch_target;       \
         block_exit_position++;                                                \
+        if (ram_region && !type##_opcode_unconditional_branch &&              \
+            branch_target < block_end_pc)                                     \
+          ram_back_branch = true;                                             \
                                                                               \
         /* Give the branch target macro somewhere to bail if it turns out to  \
            be an indirect branch (ala malformed Thumb bl) */                  \
@@ -6302,6 +6568,16 @@ static inline int entry_gate_has(u32 pc)
       }                                                                       \
                                                                               \
       type##_set_condition(condition | 0x10);                                 \
+                                                                              \
+      /* End RAM blocks at a conditional backward branch (loop backedge) so   \
+         self-modifying patching loops (e.g. m4a SoundMainRAM's 16-STM loop)  \
+         do not scan past the loop into the code buffer they are rewriting    \
+         and re-tag it on every store. */                                     \
+      if(ram_back_branch)                                                     \
+      {                                                                       \
+        scan_exit_reason = SMC_SCAN_MAXEXIT;                                  \
+        break;                                                                \
+      }                                                                       \
                                                                               \
       /* Only unconditional branches can end the block. */                    \
       if(type##_opcode_unconditional_branch)                                  \
@@ -7124,7 +7400,7 @@ void flush_translation_cache_ram(void)
 #ifdef DISPATCH_CACHE
   dispatch_cache_clear();
 #endif
-  ADC_CLEAR();
+  ADC_CLEAR_RAM();
   /* Flushes RAM caches avoiding doing too much work (ie. wiping unused memory) */
   flush_ram_count++;
   flush_ram_total++;
@@ -7145,6 +7421,10 @@ void flush_translation_cache_ram(void)
 #endif
 
   ARM_MEM_PC_RESET_RAM();
+#if defined(GPSP_LAZY_EXITS)
+  ram_island_ptr = ram_island_sync_ptr = ram_island_base;
+  ram_code_gen++;
+#endif
   last_ram_translation_ptr = ram_translation_cache;
   ram_translation_ptr = ram_translation_cache;
 

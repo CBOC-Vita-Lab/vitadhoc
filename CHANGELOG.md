@@ -1,5 +1,54 @@
 # What's New
 
+## Version 2.0.4 — 2026-12-02
+
+App-wide PS Vita performance update verified on physical hardware in both 4-core
+and stock 3-core modes, eliminating busy-battle 40 fps dips in heavy GBA Pokémon
+ROM hacks while cutting Core 0 CPU time by 45–55%, speeding up parallel xBRZ
+upscaling across GBA/GB/GBC/NES/WonderSwan, and bringing ARMv7 NEON
+`memcpy`/`memmove`/`memset` plus dead-code/unwind-table stripping to all three
+Vita binaries (`eboot.bin`, `snes.bin`, and `md.bin`) (see
+[Performance](docs/PERFORMANCE.md)).
+
+- **GBA dynarec busy-battle speedup (`eboot.bin`, `gpsp/`):** Stopped RAM block
+  scanning (`scan_block`) at conditional backward branches so Nintendo's
+  `m4a`/`mp2k` `SoundMainRAM` patching loop no longer scans into the self-modified
+  mixing loop and re-tags it on every store — cutting SMC traps by **16×–18.8×**
+  (`~58,500 -> 3,105` per 600 frames) with **100% bit-identical audio**. Added
+  RAM-only indirect dispatch cache clearing (`adc_clear_ram()`) so RAM/SMC
+  flushes preserve cached ROM `bx lr`/`pop {pc}` entries, scheduled ARMv7 RAM
+  store stubs to hide Cortex-A9 load-use stalls, deferred I/O `REG_PC` lookup
+  onto the I/O write epilogue, narrowed the `Rn == 15` IWRAM load cycle-sync
+  skip strictly to immediate literal loads, and replaced audio ring modulo ops
+  with power-of-2 bitmasks (`gpsp/sound.c`). On real PS Vita hardware, heavy
+  *Pokémon Unbound* battles drop from `8.65 ms` avg / `13.99 ms` peak CPU
+  (`pace=half` at 30 fps) to **`4.70 ms` avg / `6.24 ms` peak (-45.7% avg /
+  -55.4% peak)** at **locked 59.94 fps (`skipped=0`)** while holding **`L0/5`
+  max quality (`3x xBRZ`)** in both 4-core and stock 3-core modes (`down=0`,
+  `0` audio underruns).
+- **Parallel xBRZ NEON upscaler & GPU upload (`eboot.bin`, `xbrz.cpp`,
+  `upscale_vita.c`, `vback_vita2d.c`):** Eliminated uncached GPU CDRAM
+  read-modify-write blending in `xbrz.cpp` via an `alignas(16)` stack tile
+  buffer and NEON write-only `CopyBlockN<N>` (verified 100% bit-exact vs
+  baseline across `x86` and `armhf` NEON). Added a 4-wide NEON 0-byte-LUT YCbCr
+  color distance mode (`xbrz_dist = 2`, new Vita default; overrideable via
+  `vita.ini`) that saves **2.2 MiB** of RAM, cuts cold xBRZ `blt` spikes by
+  **45%** (`193.1 -> 106.7 ms`), cuts `prep_us` by **20%** (`759 -> 606 µs`),
+  and eliminates initial audio underruns. Extended the `fade_drop` burst
+  safeguard to `3x xBRZ` on sustained hot frames, added a contiguous single-call
+  texture upload fast path in `vb_tex_update()`, and guarded
+  `scePowerSetArmClockFrequency(444)` so PSVshellPlus 500 MHz profiles are never
+  downgraded at boot.
+- **App-wide ARMv7 NEON memops & binary polish (`eboot.bin`, `snes.bin`,
+  `md.bin`, `playerkit/vita/pk_neon_memops.c`):** Added a shared MIT-licensed
+  ARMv7 Cortex-A9 NEON `--wrap=memcpy`/`memmove`/`memset` implementation across
+  all three Vita binaries (replacing newlib's scalar word loops globally across
+  libvita2d, playerkit, widekit, and all cores while keeping ARM RTABI §5.3.4
+  `__aeabi_mem*` integer-only), plus `-fno-unwind-tables`,
+  `-fno-asynchronous-unwind-tables`, `-fno-threadsafe-statics`,
+  `-ffunction-sections`, `-fdata-sections`, and `-Wl,--gc-sections` with
+  explicit `-Wl,-u` protection for VitaSDK magic symbols and `elfpad` padding.
+
 ## Version 2.0.3 — 2026-12-01
 
 Accuracy, performance, and reliability update verified on a physical PS Vita,

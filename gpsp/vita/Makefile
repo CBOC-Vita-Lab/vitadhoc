@@ -25,8 +25,8 @@
 #   VERSION=4.1.1        the GBAdhoc release the core started from
 #   CORE_VERSION=...     what the log, link compatibility and RetroAchievements
 #                        report as the core: VERSION plus the 4.5.0 fixes taken in
-#   APP_VER=02.03        PARAM.SFO version (NN.NN), decoupled from VERSION and
-#                        CORE_VERSION so LiveArea/VitaShell/VitaDB show 2.02
+#   APP_VER=02.04        PARAM.SFO version (NN.NN), decoupled from VERSION and
+#                        CORE_VERSION so LiveArea/VitaShell/VitaDB show 2.04
 #                        while link compatibility stays intact
 #   TITLE_ID=GBAD00001   the bubble's id (4 letters + 5 digits)
 #   ARM_FAR_STUBS=1      build the core with -DARM_FAR_STUBS (arm/: stubs
@@ -100,13 +100,19 @@ HAVE_DYNAREC := 1
 CORE_ARCH_FLAGS := -marm -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard \
                    -fomit-frame-pointer -fno-math-errno \
                    -fno-unwind-tables -fno-asynchronous-unwind-tables \
+                   -ffunction-sections -fdata-sections \
                    -ftree-vectorize -fno-optimize-sibling-calls
 CORE_PLAT_DEFS  := -DVITA
 # ND_DEFS: netdrv's sizing reaches fe_host.c and netpacket_host.c too.
 FE_FLAGS        := -marm -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard \
-                   -O2 -g -Wall -Wextra -DVITA $(ND_DEFS)
+                   -O2 -g -Wall -Wextra \
+                   -fno-unwind-tables -fno-asynchronous-unwind-tables \
+                   -ffunction-sections -fdata-sections \
+                   -DVITA $(ND_DEFS)
 
 include corebuild.mk
+CORE_CXXFLAGS += -fno-threadsafe-statics
+APP_CXX_FLAGS += -fno-threadsafe-statics
 
 # ---- the app --------------------------------------------------------------------
 APP_DEFS += -DGBADHOC_VERSION=\"$(CORE_VERSION)\" \
@@ -145,10 +151,29 @@ ifeq ($(STDIO_LOCK),1)
 STDIO_LOCK_OBJ := $(B)/app/pk_stdio_lock.o
 STDIO_LOCK_LD  := -Wl,--wrap=__sfp -Wl,--wrap=__sfp_lock_acquire -Wl,--wrap=__sfp_lock_release
 APP_OBJS += $(STDIO_LOCK_OBJ)
-$(STDIO_LOCK_OBJ): ../../playerkit/vita/pk_stdio_lock.c
+$(STDIO_LOCK_OBJ): ../../playerkit/vita/pk_stdio_lock.c $(APP_STAMP)
 	@mkdir -p $(dir $@)
 	$(CC) $(APP_FLAGS) -w -c -o $@ $<
 endif
+# ARMv7 NEON memcpy/memmove/memset wrappers (playerkit/vita/pk_neon_memops.c,
+# MIT, shared with snes.bin and md.bin). Replaces newlib's scalar word loops globally
+# across libvita2d, newlib internals, and the emulator cores. `make NEON_MEMOPS=0`
+# builds without it.
+NEON_MEMOPS ?= 1
+ifeq ($(NEON_MEMOPS),1)
+NEON_MEMOPS_OBJ := $(B)/app/pk_neon_memops.o
+NEON_MEMOPS_LD  := -Wl,--wrap=memcpy -Wl,--wrap=memmove -Wl,--wrap=memset
+APP_OBJS += $(NEON_MEMOPS_OBJ)
+$(NEON_MEMOPS_OBJ): ../../playerkit/vita/pk_neon_memops.c $(APP_STAMP)
+	@mkdir -p $(dir $@)
+	$(CC) $(APP_FLAGS) -O3 -fno-tree-loop-distribute-patterns -c -o $@ $<
+endif
+LINK_STAMP := $(B)/.linkflags
+$(LINK_STAMP): FORCE
+	@mkdir -p $(dir $@)
+	@printf '%s\n' $(call shq,$(STDIO_LOCK_LD) | $(NEON_MEMOPS_LD)) > $@.new
+	@cmp -s $@.new $@ || cp $@.new $@
+	@rm -f $@.new
 # What the app calls, each list after what uses it: the UI and the renderer
 # (ui.mk), the transports (net.mk), then plat_vita.c's own.  arm-vita-eabi-
 # gcc's specs add newlib's needs (SceLibKernel, SceIofilemgr, SceNet, ...).
@@ -226,6 +251,8 @@ VPK_FILES := -a sce_sys/icon0.png=sce_sys/icon0.png \
 VPK_EXTRA_FILES := $(foreach x,$(VPK_EXTRA),$(firstword $(subst =, ,$(x))))
 
 APP_FLAGS = -marm -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -O2 -g \
+            -fno-unwind-tables -fno-asynchronous-unwind-tables \
+            -ffunction-sections -fdata-sections \
             $(APP_WARN) $(APP_DEFS) $(APP_INC_FLAGS) $(FE_INC) $(ND_DEFS) \
             -MMD -MP
 
@@ -246,9 +273,12 @@ vpk: $(VPK)
 $(foreach s,$(APP_ALL_VITA),$(eval $(call APP_RULE,$(s))))
 
 # -Wl,-q keeps the relocations vita-elf-create turns into the SCE module's.
+# -Wl,-u keeps magic symbols resolved after linking (vita-elf-create reads
+# sceUserMainThreadStackSize; gpsp_pixfmt_agreed enforces RGB565 core parity)
+# so --gc-sections cannot discard them.
 # Order: B before A is irrelevant to the result (their symbols are disjoint);
 # the archive last, so only what something references is pulled from it.
-LINK_ELF = $(CC) -Wl,-q $(STDIO_LOCK_LD) -Wl,-Map,$(B)/gbadhoc.map -o $(ELF) $(APP_OBJS) \
+LINK_ELF = $(CC) -Wl,-q -Wl,--gc-sections -Wl,-u,sceUserMainThreadStackSize -Wl,-u,gpsp_pixfmt_agreed $(STDIO_LOCK_LD) $(NEON_MEMOPS_LD) -Wl,-Map,$(B)/gbadhoc.map -o $(ELF) $(APP_OBJS) \
 	  $(VITA_UI_SHADERS) $(FE_OBJS) $(GB_OBJS) $(CORE_R) $(CORE_B) $(CORE_A) $(1) $(LIBS)
 
 # A WEAK undefined symbol links without complaint and is a null call or a
@@ -276,7 +306,7 @@ CHECK_WEAK = @ok=" $(WEAK_OK) "; \
 	bad=""; for s in $$w; do case "$$ok" in *" $$s "*) ;; *) bad="$$bad $$s";; esac; done; \
 	if [ -n "$$bad" ]; then echo "weak undefined in $(1), not on the allowlist (gpsp/vita/Makefile WEAK_OK):$$bad"; rm -f $(1); exit 1; fi
 
-$(ELF): $(APP_OBJS) $(VITA_UI_SHADERS) $(FE_OBJS) $(GB_OBJS) $(CORE_R) $(CORE_B) $(CORE_A)
+$(ELF): $(APP_OBJS) $(VITA_UI_SHADERS) $(FE_OBJS) $(GB_OBJS) $(CORE_R) $(CORE_B) $(CORE_A) $(LINK_STAMP)
 	$(call LINK_ELF,)
 	$(call CHECK_WEAK,$(ELF))
 
@@ -302,7 +332,7 @@ $(VELF): $(ELF) $(B)/elfpad.o
 	$(VITASDK)/bin/vita-elf-create -v $(ELF) $@ > $(B)/elf-create.log 2>&1 || \
 	  { grep -q 'segment 1 overlaps' $(B)/elf-create.log && \
 	    echo "  no room for the SCE data behind segment 0: linking again with padding" && \
-	    $(call LINK_ELF,$(B)/elfpad.o) && \
+	    $(call LINK_ELF,-Xlinker -u -Xlinker gbadhoc_elf_pad $(B)/elfpad.o) && \
 	    $(VITASDK)/bin/vita-elf-create -v $(ELF) $@ > $(B)/elf-create.log 2>&1; } || \
 	  { grep -v '^ ' $(B)/elf-create.log; exit 1; }
 	@grep -v '^ ' $(B)/elf-create.log | grep -v -e '^Function stubs' \
@@ -318,7 +348,7 @@ $(SELF): $(VELF)
 
 # APP_VER is NN.NN (shown in LiveArea, VitaShell and VitaDB), decoupled from
 # VERSION and CORE_VERSION (4.1.1+4.5.0fixes) so link compatibility stays intact.
-APP_VER ?= 02.03
+APP_VER ?= 02.04
 $(SFO): Makefile $(APP_STAMP)
 	@mkdir -p $(dir $@)
 	$(VITASDK)/bin/vita-mksfoex -s TITLE_ID=$(TITLE_ID) -s APP_VER=$(APP_VER) \

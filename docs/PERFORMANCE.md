@@ -1,5 +1,19 @@
 # Performance
 
+## 2.0.4 Real PS Vita Hardware Results
+
+Measured on 2026-12-02 on a physical PS Vita (494–498 MHz, fresh default settings, `L0/5` `3x xBRZ` + Wide View + Rewind) comparing VitAdhoc `2.0.4` vs `2.0.3` across both 4-core Auto and forced stock 3-core (`core4=0`) configurations.
+
+| Measurement | Before (`2.0.3`) | After (`2.0.4`) | Notes |
+| --- | --- | --- | --- |
+| **GBA:** *Pokémon Unbound* Battle (4-core steady) | `pace=half` (30 fps for 18 s), `cpu 8.65 / 13.99 ms`, `tot 10.14 / 15.58 ms`, `~58,500` SMC traps / 600f | **Locked `59.94 / 59.94 fps` (`skipped=0`)**, **`cpu 4.70 / 6.24 ms` (-45.7% avg / -55.4% peak)**, `tot 6.30 / 7.83 ms`, **`3,105` SMC traps / 600f (18.8× fewer)** | RAM conditional backward-branch split in `scan_block` + RAM-only `adc_clear_ram()` + scheduled ARMv7 store stubs; 100% bit-identical audio (`crc=10e3195a`) |
+| **GBA:** *Pokémon Unbound* Live Attacks (4-core, `L0/5` `3x xBRZ`) | Battle dips & `LookGovernor` step-downs | **Locked `59.94 fps` (`skipped=0`)**, `L0/5` held **20/20 s (`down=0`)**, `cpu 5.21 / 6.86 ms`, `xBRZ 0.52 ms` avg, `late=0/0/0`, `under=0` | Stack-buffered write-only NEON `CopyBlockN` + 0-LUT NEON YCbCr `xbrz_dist=2` + `pk_neon_memops` |
+| **GBA:** *Pokémon Unbound* Live Attacks (stock 3-core `core4=0`, `L0/5` `3x xBRZ`) | Stepped down **`L0 -> L5` (`down=4`)** under battle load | **Locked `59.94 fps` (`skipped=0`)**, `L0/5` held **20/20 s (`down=0`)**, `cpu 5.21 / 6.86 ms`, `xBRZ 0.62 ms` avg, `late=0/0/0`, `under=0` | Full `3x xBRZ` quality sustained even on stock 3-core Vitas |
+| **GBA:** *Pokémon Monomyth v1.2* (4-core & stock 3-core, `L0/5` `3x xBRZ`) | `59.94 fps`, `filt` peak `0.97` | **Locked `59.93 fps` (`skipped=0`)**, `L0/5` held **20/20 s (`down=0`)**, **`filt` peak `0.69` (-28.9%)**, `cpu 1.76–1.82 ms`, `under=0` | Preserves full `agb-emu-test` `#38` & `#16` accuracy with 29% lower peak upscaler load |
+| **xBRZ Upscaler:** NEON 0-LUT (`xbrz_dist=2`) vs 2.2 MiB LUT (`xbrz_dist=0`) | Cold `blt` spike `193.1 ms`, `prep_us 759 µs`, `under=1`, 2.2 MiB LUT RAM | **Cold `blt` spike `106.7 ms` (-45%)**, **`prep_us 606 µs` (-20%)**, **`under=0`**, **-2.2 MiB RAM** | Applies across GBA, GB/GBC, NES, and WonderSwan in `eboot.bin`; overrideable via `vita.ini` |
+
+---
+
 ## 2.0.3 Real PS Vita Hardware Results
 
 Measured on 2026-12-01 on a physical PS Vita (496–498 MHz, 4-core Auto, fresh default settings) running VitAdhoc `2.0.3` vs `2.0.2`.

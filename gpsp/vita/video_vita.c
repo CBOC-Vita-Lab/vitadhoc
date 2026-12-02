@@ -62,7 +62,7 @@ unsigned pspcompat_time_us(void);
  * uploads the game frame as libretro RGB565.  (The host twin has no core.) */
 #if defined(__vita__) && !defined(VIDEO_VITA_NO_CORE)
 extern const char gpsp_core_pixfmt_rgb565;
-__attribute__((used)) static const char *const gpsp_pixfmt_agreed =
+__attribute__((used)) const char *const gpsp_pixfmt_agreed =
    &gpsp_core_pixfmt_rgb565;
 #endif
 

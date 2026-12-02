@@ -158,6 +158,7 @@ void serialaw_net_receive(const void* buf, size_t len, uint16_t client_id);
 // GBP interface
 u32 gbp_transfer(u32 value);
 void gbp_reset(void);
+void gbp_note_rom_exec(void);
 u32 gbp_get_state(void);
 void gbp_set_state(u32 v);
 

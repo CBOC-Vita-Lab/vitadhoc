@@ -23,9 +23,9 @@ if os.environ.get("RELEASE_VPK"):
 else:
     VPK = VITA / "VitAdhoc.vpk"
     PINNED = False
-RUNTIME_SHA256 = "e9b377b747c2efee1b908f226ca374a0ef92484127d085740e90b63f39501983"  # version 2.0.3
-SNES_SHA256 = "954e193f11794692d828118f130e7926803e0cd11be839add341e66d68d67f51"  # version 2.0.3
-MD_SHA256 = "5eb65bac288a714fa76e58d98eb9e6f661640ce2de447ae0f10459fe7bad3dcb"  # version 2.0.3
+RUNTIME_SHA256 = "d4368ee6af55939927401ae2903d4089b01f453b619fb33a33f5a8813aea705e"  # version 2.0.4
+SNES_SHA256 = "233c07ab43f66036ad9d22560e8e09373b8c7ed8941885de3db9bc670d17dee9"  # version 2.0.4
+MD_SHA256 = "66307ef22f12d33fe1ffebfdd5df547b6a99a3acf3a6e492d977bcc8522ff217"  # version 2.0.4
 NOTICES = {"licenses/GPL-2.0.txt", "licenses/MPL-2.0.txt", "licenses/Inter-OFL.txt",
            "licenses/Outfit-OFL.txt", "licenses/NotoSansCJK-OFL.txt",
            "licenses/CC-BY-SA-4.0.txt", "notices/THIRD-PARTY.md",
@@ -160,7 +160,7 @@ class ReleasePackageTests(unittest.TestCase):
             key = data[keys + key:data.index(b"\0", keys + key)].decode()
             fields[key] = data[values + offset:values + offset + size].rstrip(b"\0")
         self.assertEqual(fields["TITLE_ID"], b"GBAD00001")
-        self.assertEqual(fields["APP_VER"], b"02.03")
+        self.assertEqual(fields["APP_VER"], b"02.04")
 
 
 if __name__ == "__main__":

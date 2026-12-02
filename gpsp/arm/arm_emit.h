@@ -1629,14 +1629,20 @@ static void trace_instruction(u32 pc, u32 mode)
   arm_access_memory_##adjust_op(imm, direction)                               \
 
 
-#define arm_access_memory_sync_store()                                        \
+#define arm_access_memory_pc_safe_imm      (((opcode >> 16) & 0x0F) == 15 && pc < 0x03FFF000u)
+#define arm_access_memory_pc_safe_half_imm (((opcode >> 16) & 0x0F) == 15 && pc < 0x03FFF000u)
+#define arm_access_memory_pc_safe_reg      0
+#define arm_access_memory_pc_safe_half_reg 0
+
+#define arm_access_memory_sync_store(offset_type)                             \
   if ((pc >> 24) == 3 && (condition & 0x0F) == 0x0E)                          \
   {                                                                           \
     generate_cycle_update();                                                  \
   }
 
-#define arm_access_memory_sync_load()                                         \
-  if ((pc >> 24) == 3 && (condition & 0x0F) == 0x0E && cycle_count > 1)       \
+#define arm_access_memory_sync_load(offset_type)                              \
+  if ((pc >> 24) == 3 && (condition & 0x0F) == 0x0E && cycle_count > 1 &&     \
+      !(arm_access_memory_pc_safe_##offset_type))                             \
   {                                                                           \
     cycle_count -= 1;                                                         \
     generate_cycle_update();                                                  \
@@ -1646,7 +1652,7 @@ static void trace_instruction(u32 pc, u32 mode)
 #define arm_access_memory(access_type, direction, adjust_op, mem_type,        \
  offset_type)                                                                 \
 {                                                                             \
-  arm_access_memory_sync_##access_type();                                     \
+  arm_access_memory_sync_##access_type(offset_type);                          \
   arm_data_trans_##offset_type(adjust_op, direction);                         \
   arm_access_memory_##access_type(mem_type);                                  \
 }                                                                             \

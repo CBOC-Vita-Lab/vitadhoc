@@ -1887,6 +1887,7 @@ bool retro_load_game(const struct retro_game_info* info)
    set_memory_descriptors();
 
    wide_game_loaded();
+   gpsp_stuck_reset();
 
    return true;
 }

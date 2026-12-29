@@ -110,7 +110,7 @@ class MdPlayer : public pk::MenuHost {
 public:
 	enum { ROW_SCALER = pk::ROW_HOST_BASE + 1, ROW_SMS_BORDER, ROW_GG_COLORS, ROW_GG_LCD, ROW_PADTYPE, ROW_REGION, ROW_FM, ROW_YM2413, ROW_STEADY,
 	       ROW_REWIND_LEN = pk::ROW_HOST_BASE + 30, ROW_HANDOFF = pk::ROW_HOST_BASE + 40, ROW_PALSPEED = pk::ROW_HOST_BASE + 41, ROW_LOOK = pk::ROW_HOST_BASE + 42,
-	       ROW_QUICK = pk::ROW_HOST_BASE + 43, ROW_FLICKER = pk::ROW_HOST_BASE + 44, ROW_RAMCART = pk::ROW_HOST_BASE + 45, ROW_FILTER = pk::ROW_HOST_BASE + 46, ROW_DISC = pk::ROW_HOST_BASE + 47 };
+	       ROW_QUICK = pk::ROW_HOST_BASE + 43, ROW_BEZEL = pk::ROW_HOST_BASE + 50, ROW_BEZELFIT = pk::ROW_HOST_BASE + 51, ROW_FLICKER = pk::ROW_HOST_BASE + 44, ROW_RAMCART = pk::ROW_HOST_BASE + 45, ROW_FILTER = pk::ROW_HOST_BASE + 46, ROW_DISC = pk::ROW_HOST_BASE + 47 };
 	explicit MdPlayer(Platform *pf);
 	~MdPlayer();
 
@@ -197,6 +197,9 @@ public:
 	pk::MenuEvent menu_update(const pk::MenuInput &in);
 	void menu_prepare(pk::Gfx *g) { menu_.prepare_textures(g); }
 	void menu_draw(pk::Gfx *g, pk::Text *t) { menu_.draw(g, t); }
+	/* Picture > Bezel: moves when the choice or "Fit picture to bezel" changed */
+	unsigned bezel_serial() const { return bezel_serial_; }
+	bool bezel_row_selected() const { return menu_.page() == pk::Menu::PAGE_PICTURE && (menu_.cursor_row_id() == ROW_BEZEL || menu_.cursor_row_id() == ROW_BEZELFIT); }
 	void menu_drawn();      /* the menu's first frame is on screen: now the battery RAM may be written */
 	pk::Menu &menu() { return menu_; }
 	void cheat_entered(bool ok, const std::string &code, const std::string &name);
@@ -362,6 +365,10 @@ private:
 	SafeFile srm_file_, cht_file_;      /* used by the writer thread (and the game thread after wait_writer) */
 	pk::LaunchRequest req_;
 	bool have_launch_ = false;
+	void bezel_rows();
+	void bezel_choose(int row, int v);
+	std::vector<std::string> bezel_files_;
+	unsigned bezel_serial_ = 0;
 	std::string root_, console_ = "md", game_, rom_, srm_;
 	int system_ = MD_SYS_MD;
 	int system_lang_ = 1;

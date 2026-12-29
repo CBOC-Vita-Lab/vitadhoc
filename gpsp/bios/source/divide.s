@@ -52,7 +52,7 @@ swi_Div:
 	// and aligns the denominator up to the same bit-length as the
 	// numerator
  0:
-	cmp denominator, numerator
+	cmp denominator, numerator, lsr #1   // (not numerator: 0x80000000 looped for ever)
 	movls denominator, denominator, lsl #1
 	movls current_bit, current_bit, lsl #1
 	bls 0b

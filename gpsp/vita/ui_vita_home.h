@@ -45,6 +45,7 @@
 #include "gamedb.h"
 #include "artfetch.h"
 #include "menu_load.h"
+#include "cover_preload.h"
 #include "menu_files_private.h"
 #include "plat.h"
 
@@ -375,6 +376,8 @@ typedef struct
    unsigned epoch, attempts;
    uint64_t retry_us;
    unsigned art_epoch; /* hm_art_epoch when the picture was made           */
+   unsigned pre_ver;   /* cover_preload.h: the version img holds, 0 none   */
+   int old;            /* ...and it is last visit's, still being checked   */
 } hm_tile;
 
 static hm_tile g_hm_tile[HM_TILES];
@@ -493,6 +496,157 @@ static int hm_thumb_tile(hm_tile *t)
    vs_img_set(t->img, g_hm_sq, HM_TEX);
    t->state = 1;
    return 1;
+}
+
+/* ---- covers read ahead (cover_preload.h, #18) --------------------------- */
+
+#define HM_PRE_BEHIND   5
+#define HM_PRE_VISIBLE  9          /* tiles the row can show to the right   */
+#define HM_PRE_UPLOADS  4          /* a frame: 100 KB each                  */
+#define HM_PRE_REMEMBER 120        /* frames at rest: the screen is kept, once
+                                    * the still and the clip have the card   */
+
+static int g_hm_pre_cur = -1, g_hm_pre_n, g_hm_pre_dir = 1, g_hm_pre_ups;
+static unsigned g_hm_pre_revision;
+static int g_hm_pre_con = -1, g_hm_pre_rom = -1;
+
+static const char *hm_pre_stem(int rom, char *out, size_t cap)
+{
+   size_t n = ui_rom_stem_length(g_roms[rom].base);
+   if (!n || n >= cap)
+      return "";
+   memcpy(out, g_roms[rom].base, n);
+   out[n] = '\0';
+   return out;
+}
+
+/* The view's place `vi`, wrapping as hm_row does; -1 outside a short list. */
+static int hm_pre_at(int vi, int n)
+{
+   if (n > 10)
+      vi = ((vi % n) + n) % n;
+   else if (vi < 0 || vi >= n)
+      return -1;
+   return view_rom(vi);
+}
+
+/* Tell the reader what the row will need: the screen, then ahead in the
+ * direction of travel, then a little behind. */
+static void hm_preload(int cur, int n, int idle)
+{
+   char name[CP_WANT_MAX][CP_NAME];
+   const char *want[CP_WANT_MAX];
+   int off[CP_WANT_MAX], k = 0, i, m = 0, d;
+
+   if (n <= 0 || cur < 0 || cur >= n)
+      return;
+   if (cur == g_hm_pre_cur && n == g_hm_pre_n &&
+       g_rom_view_revision == g_hm_pre_revision &&
+       g_pcfg.console == g_hm_pre_con && view_rom(cur) == g_hm_pre_rom &&
+       idle != HM_PRE_REMEMBER)
+      return;
+   if (g_hm_pre_cur >= 0 && n == g_hm_pre_n && cur != g_hm_pre_cur)
+   {
+      d = cur - g_hm_pre_cur;
+      if (n > 10 && (d > n / 2 || d < -(n / 2)))
+         d = -d;                       /* over the end of the list */
+      g_hm_pre_dir = d < 0 ? -1 : 1;
+   }
+   g_hm_pre_cur = cur;
+   g_hm_pre_n = n;
+   g_hm_pre_revision = g_rom_view_revision;
+   g_hm_pre_con = g_pcfg.console;
+   g_hm_pre_rom = view_rom(cur);
+
+   for (d = 0; d <= HM_PRE_VISIBLE; d++)
+      off[k++] = d;
+   off[k++] = -1;
+   if (g_hm_pre_dir > 0)
+   {
+      for (d = HM_PRE_VISIBLE + 1; k < CP_WANT_MAX - HM_PRE_BEHIND; d++)
+         off[k++] = d;
+      for (d = 2; k < CP_WANT_MAX; d++)
+         off[k++] = -d;
+   }
+   else
+   {
+      for (d = 2; k < CP_WANT_MAX - 3; d++)
+         off[k++] = -d;
+      for (d = HM_PRE_VISIBLE + 1; k < CP_WANT_MAX; d++)
+         off[k++] = d;
+   }
+   for (i = 0; i < k; i++)
+   {
+      int rom = hm_pre_at(cur + off[i], n);
+      if (rom < 0)
+         continue;
+      want[m] = hm_pre_stem(rom, name[m], sizeof(name[m]));
+      m++;
+   }
+   cover_preload_want(want, (unsigned)m);
+   if (idle == HM_PRE_REMEMBER)
+      /* the screen: the focused tile and those to its right, one left */
+      cover_preload_remember(want, (unsigned)(m < CP_ATLAS ? m : CP_ATLAS));
+}
+
+/* The tile's picture from memory, if the reader has one it does not have
+ * yet.  Never touches the card. */
+static void hm_tile_preloaded(hm_tile *t)
+{
+   char stem[CP_NAME];
+   unsigned ver;
+   int rc, stale;
+   vs_img *im;
+   stale = t->state != 1 || t->old || t->epoch != hm_epoch(t->rom) ||
+           t->art_epoch != hm_art_epoch(t->rom);
+   if (!stale || g_hm_pre_ups >= HM_PRE_UPLOADS || hm_scratch() != 0 ||
+       !hm_pre_stem(t->rom, stem, sizeof(stem))[0])
+      return;
+   ver = t->state == 1 ? t->pre_ver : 0;
+   rc = cover_preload_get(stem, g_hm_sq, &ver);
+   if (rc == CP_NONE && t->old)
+   {
+      /* last visit's cover is gone: whatever the loader finds now */
+      t->state = 0;
+      t->old = 0;
+      t->pre_ver = 0;
+      t->art_epoch = 0;
+      return;
+   }
+   if (rc == CP_SAME)
+   {
+      t->epoch = hm_epoch(t->rom);
+      t->art_epoch = hm_art_epoch(t->rom);
+      return;
+   }
+   if (rc != CP_NEW && rc != CP_OLD)
+      return;
+   im = t->img && vs_img_writable(t->img) && vs_img_w(t->img) == HM_TEX &&
+        vs_img_h(t->img) == HM_TEX ? t->img : hm_tile_pool_take();
+   if (!im)
+      im = vs_img_new(HM_TEX, HM_TEX);
+   if (!im)
+      return;
+   vs_img_set(im, g_hm_sq, HM_TEX);
+   if (t->img && t->img != im)
+      hm_tile_pool_put(t->img);
+   t->img = im;
+   t->state = 1;
+   t->pre_ver = ver;
+   t->old = rc == CP_OLD;
+   t->epoch = hm_epoch(t->rom);
+   t->art_epoch = hm_art_epoch(t->rom);
+   t->retry_us = 0;
+   t->attempts = 0;
+   g_hm_pre_ups++;
+}
+
+/* The reader has, or will have, this game's cover: the menu loader need
+ * not read the same file. */
+static int hm_preload_has(int rom)
+{
+   char stem[CP_NAME];
+   return hm_pre_stem(rom, stem, sizeof(stem))[0] && cover_preload_has(stem);
 }
 
 /* Make the tile's picture: box art, else the scene.  One per frame. */
@@ -1519,6 +1673,7 @@ static void hm_row(const char *rom_dir, int cur, int n, float dy, int idle)
          target = tx;
       t = hm_tile_find(rom);
       t->seen = (int)g_hm_frame;
+      hm_tile_preloaded(t);
       if (t->x < -0.5f)
       {
          t->x = target;
@@ -1607,6 +1762,20 @@ static const char *hm_blurb(const char *rom_dir, int rom)
    (void)rom_dir;
    md_end(MD_DESCRIPTION, began);
    return g_hm_blurb_for == rom ? g_hm_blurb : "";
+}
+
+/* "Title screen", with the pad's Up drawn as its key: start the game from
+ * its title instead of continuing. */
+static float hm_button_up(float x, float y, const char *label, unsigned btn)
+{
+   float w = vs_text_w(VS_LABEL, label) + 76;
+   vs_rrect(x, y, w, 56, 28, HC_GLASS_HI);
+   vs_rrect(x + 17, y + 15, 26, 26, 8, HC_GLASS_HI);
+   for (int i = 0; i < 8; i++)            /* the Up triangle */
+      vs_rect(x + 29 - i, y + 24 + i, 2 + 2 * i, 1, HC_TEXT);
+   vs_text(VS_LABEL, x + 52, y + 15, label, HC_TEXT);
+   VS_TCH_BTN(btn, x, y, w, 56);
+   return x + w + 14;
 }
 
 static void hm_focus(const char *rom_dir, int rom, float dy, int idle)
@@ -1707,25 +1876,49 @@ static void hm_focus(const char *rom_dir, int rom, float dy, int idle)
                    VS_HEX(0xC9CFE0, la));
    }
 
-   /* the buttons */
+   /* the buttons.  A game left half-way with states has six, more than the
+    * screen holds: Cover and Lists, then Save states, go down to their
+    * icons rather than run off the edge. */
    y = HM_BTN_Y + dy;
+   const int has_states = g_hm_states_for == rom && g_hm_states_n;
+   const float room = VS_W - HM_X * 0.5f;
+   float need = HM_X + 56 + 14 +
+      (home_has_resume(rom)
+         ? vs_text_w(VS_LABEL, tr("home.continue")) +
+           vs_text_w(VS_LABEL, tr("home.start_over")) + 2 * (76 + 14)
+         : vs_text_w(VS_LABEL, tr("home.play")) + 76 + 14);
+   if (bubble_offered())
+      need += 56 + 14;
+   const float states_w = vs_text_w(VS_LABEL, tr("home.save_states_2")) + 76 + 14;
+   const float named = vs_text_w(VS_LABEL, tr("home.cover")) +
+                       vs_text_w(VS_LABEL, tr("home.lists")) + 2 * (76 + 14);
+   const int icons = need + (has_states ? states_w : 0) + named > room;
+   const int states_icon = icons && has_states &&
+                           need + states_w + 2 * (56 + 14) > room;
    if (home_has_resume(rom))
    {
       /* Where the game was left: CROSS goes back to it; Start over (UP,
-       * or a tap) plays from the battery save as before. */
+       * or a tap) boots to the title screen and the battery save. */
       x = hm_button(HM_X, y, VS_I_PLAY, tr("home.continue"), 1, PSP_CTRL_CROSS);
-      x = hm_button(x, y, VS_I_REFRESH, tr("home.start_over"), 0, BROWSER_FRESH_BUTTON);
+      x = hm_button_up(x, y, tr("home.start_over"), BROWSER_FRESH_BUTTON);
    }
    else
       x = hm_button(HM_X, y, VS_I_PLAY, tr("home.play"), 1, PSP_CTRL_CROSS);
-   if (g_hm_states_for == rom && g_hm_states_n)
-      x = hm_button(x, y, VS_I_LAYERS, tr("home.save_states_2"), 0, PSP_CTRL_DOWN);
+   if (has_states)
+      x = hm_button(x, y, VS_I_LAYERS,
+                    states_icon ? NULL : tr("home.save_states_2"), 0, PSP_CTRL_DOWN);
    x = hm_button(x, y, g_roms[rom].is_fav ? VS_I_STAR : VS_I_STAR_O, NULL, 0,
                  PSP_CTRL_SQUARE);
    /* a picture of your own for the cover (ui_vita_cover.h) */
-   x = hm_button(x, y, VS_I_CAMERA, tr("home.cover"), 0, BROWSER_COVER_BUTTON);
+   x = hm_button(x, y, VS_I_CAMERA, icons ? NULL : tr("home.cover"), 0,
+                 BROWSER_COVER_BUTTON);
    /* the game's collections (ui_vita_lists.h) */
-   x = hm_button(x, y, VS_I_FOLDER, tr("home.lists"), 0, BROWSER_LISTS_BUTTON);
+   x = hm_button(x, y, VS_I_FOLDER, icons ? NULL : tr("home.lists"), 0,
+                 BROWSER_LISTS_BUTTON);
+   /* its icon on the Vita's home screen (ui_vita_bubble.h), where there is
+    * room for it; Settings > Library has the same page */
+   if (bubble_offered() && x + 56 <= room)
+      x = hm_button(x, y, VS_I_HOME, NULL, 0, BROWSER_BUBBLE_BUTTON);
    g_hm_btn_end = x;
 }
 
@@ -1971,10 +2164,21 @@ static void hm_art_arrived(const char *base, int n)
       /* Coalesced: every raw key, whatever count the caller had (a hidden
        * Starred or Find row can own a cached "none" tile). */
       g_hm_art_all = g_hm_art_any = 1;
+      cover_preload_changed(NULL);
       for (i = 0; i < ART_SLOTS; i++)
          g_art[i].state = 0;
       g_hero_state = 0;
       return;
+   }
+   {
+      char stem[CP_NAME];
+      size_t sl = ui_rom_stem_length(base);
+      if (sl && sl < sizeof(stem))
+      {
+         memcpy(stem, base, sl);
+         stem[sl] = '\0';
+         cover_preload_changed(stem);
+      }
    }
    /* Cache ownership is raw-ROM based, including games hidden by Find. */
    for (i = 0; i < n && i < BROWSER_MAX; i++)
@@ -2099,7 +2303,7 @@ static void hm_adopt_image(int rom, menu_load_result *r)
             }
             else status = ML_ERROR;
          }
-         if (im) t->state = 1;
+         if (im) { t->state = 1; t->pre_ver = 0; t->old = 0; }
       }
       if (!im && !t->img) t->state = -1;
       t->epoch = r->job.epoch;
@@ -2260,7 +2464,8 @@ static void hm_load_pump(const char *rom_dir, int cur, int n, int n_scan, int id
    const hm_meta *m = hm_metadata(rom);
    if (!m || (m->retry_us && now >= m->retry_us)) jobs[0].tasks |= ML_META;
    hm_tile *t = hm_tile_find(rom);
-   if (hm_image_due(t, rom, now)) jobs[0].tasks |= ML_TILE;
+   if (hm_image_due(t, rom, now) && !hm_preload_has(rom))
+      jobs[0].tasks |= ML_TILE;
    if (hm_still_due(rom, now)) jobs[0].tasks |= ML_STILL;
    if (g_browser_state_open)
    {
@@ -2290,7 +2495,9 @@ static void hm_load_pump(const char *rom_dir, int cur, int n, int n_scan, int id
             at = view_rom(vi);
             if (at == rom) continue;
             t = hm_tile_peek(at);
-            if (!t || t->x >= VS_W || !hm_image_due(t, at, now)) continue;
+            if (!t || t->x >= VS_W || !hm_image_due(t, at, now) ||
+                hm_preload_has(at))
+               continue;
             if (hm_job(rom_dir, at, &jobs[count]))
             {
                g_hm_batch_rom[count] = at;
@@ -2329,7 +2536,10 @@ static void home_modal_enter(void)
 static void home_modal_leave(int artwork_may_change)
 {
    if (artwork_may_change)
+   {
       g_hm_art_all = g_hm_art_any = 1;
+      cover_preload_changed(NULL);
+   }
    g_hm_load_active = 0;
    g_hm_load_left = 0;
    g_hm_load_dirty = 1;
@@ -2348,7 +2558,10 @@ static void shell_home(const char *rom_dir, int cur, int n, int n_scan,
    hm_selection_tick(rom);
    hm_art_poll(rom_dir, n_scan, idle);
    hm_art_focus(rom_dir, rom, idle);
+   hm_preload(cur, n, idle);
    hm_load_pump(rom_dir, cur, n, n_scan, idle);
+   /* no tiles in a frame that uploaded the loader's still (up to 2 MB) */
+   g_hm_pre_ups = g_hm_uploaded ? HM_PRE_UPLOADS : 0;
    g_thm = &THM_DARK;
    g_hm_frame++;
    hm_ease(&g_hm_lift, g_browser_state_open ? 1.0f : 0.0f, 0.22f);
@@ -2706,6 +2919,9 @@ static void home_free(void)
       g_hm_tile[i].rom = -1;
    }
    hm_tile_pool_clear();
+   cover_preload_clear();
+   g_hm_pre_cur = -1;
+   g_hm_pre_dir = 1;
    hm_still_spare_drop();
    if (g_hm_pic.img)
       vs_img_free(g_hm_pic.img);
@@ -2731,6 +2947,10 @@ static void home_reset(void)
 {
    home_free();
    (void)menu_load_start(menu_files_load);
+   {
+      extern char g_dir_base[];
+      (void)cover_preload_start(g_dir_base);
+   }
    menu_load_resume();
    g_hm_clip.none_for = -1;
    g_hm_lift = 0.0f;

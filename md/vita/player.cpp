@@ -1,5 +1,7 @@
 /* See player.h. Copyright CBOC-Vita. MIT licence (see md/frontend/LICENSE). */
 #include "player.h"
+#include "stb_image.h"          /* (declarations: pk_bezel.h) */
+#include "pk_bezel.h"
 #include "pk_patch.h"
 #include "pk_ra_plat.h"
 #include "pk_util.h"
@@ -162,7 +164,7 @@ static int pic_to_shape(int p)
 
 /* fields of pic_settings the player changed in the menu (only these are written back to the files, so a per-game value the app sent in
  * the launch file never leaks into picture.ini) */
-enum { CH_SHAPE = 1, CH_PIXEL = 2, CH_QUALITY = 4, CH_GLOW = 8, CH_SCAN = 16, CH_GRID = 32, CH_SCALER = 64, CH_GGCOL = 128, CH_USEGAME = 256, CH_WIDE = 512, CH_CRT = 1024 };
+enum { CH_SHAPE = 1, CH_PIXEL = 2, CH_QUALITY = 4, CH_GLOW = 8, CH_SCAN = 16, CH_GRID = 32, CH_SCALER = 64, CH_GGCOL = 128, CH_USEGAME = 256, CH_WIDE = 512, CH_CRT = 1024, CH_CURVE = 2048 };
 static unsigned g_changed;
 static pic_settings g_ps_file;
 
@@ -175,6 +177,7 @@ static void overlay_changed(pic_settings &dst, const pic_settings &src, unsigned
 	if (m & CH_SCAN) dst.scan = src.scan;
 	if (m & CH_GRID) dst.grid = src.grid;
 	if (m & CH_CRT) dst.crt = src.crt;
+	if (m & CH_CURVE) dst.curve = src.curve;
 	if (m & CH_SCALER) dst.scaler = src.scaler;
 	if (m & CH_GGCOL) dst.gg_colors = src.gg_colors;
 	if (m & CH_USEGAME) dst.use_game = src.use_game;
@@ -567,6 +570,7 @@ void MdPlayer::apply_overrides()
 	if ((v = req_.override_int("grid", -1)) >= 0) ps_.grid = clampi(v, 0, 10);
 	if ((v = req_.override_int("glow", -1)) >= 0) ps_.glow = clampi(v, 0, 10);
 	if ((v = req_.override_int("crt_mask", -1)) >= 0) ps_.crt = clampi(v, 0, 10);
+	if ((v = req_.override_int("crt_curve", -1)) >= 0) ps_.curve = clampi(v, 0, 10);
 	/* the settings every console shares (for the tests and the session runner: display.ini is the real source) */
 	if (req_.overrides.count("screen")) { const std::string w = lower(req_.overrides.find("screen")->second); for (int i = 0; i < PK_SCREEN_CHOICES; i++) if (w == pk_screen_tag(i)) ui_.screen = i; }
 	if (req_.overrides.count("text_size")) ui_.text_large = lower(req_.overrides.find("text_size")->second) == "large" ? 1 : 0;
@@ -635,6 +639,7 @@ void MdPlayer::sync_menu_values()
 	menu_.set_value(ROW_PIC_GRID, ps_.grid);
 	menu_.set_value(ROW_PIC_GLOW, ps_.glow);
 	menu_.set_value(ROW_PIC_CRT, ps_.crt);
+	menu_.set_value(ROW_PIC_CURVE, ps_.curve);
 	menu_.set_value(ROW_PIC_SCREEN, ui_.screen);
 	menu_.set_value(ROW_UI_TEXT, ui_.text_large);
 	menu_.set_value(ROW_UI_CONTRAST, ui_.contrast);
@@ -942,7 +947,7 @@ StartResult MdPlayer::start(int argc, char **argv, const std::string &root, bool
 	MenuConfig cfg;
 	cfg.game_name = req_.game_name.empty() ? game_ : req_.game_name;
 	cfg.console_label = scd_ ? "Sega CD" : system_ == MD_SYS_MD ? "Mega Drive" : system_ == MD_SYS_SMS ? "Master System" : system_ == MD_SYS_GG ? "Game Gear" : "SG-1000";
-	cfg.caps = CAP_STATES | CAP_UNDO | CAP_RESET | CAP_WIDE | CAP_SHAPE | CAP_QUALITY | CAP_SCANLINES | CAP_LCD_GRID | CAP_CRT | CAP_GLOW |
+	cfg.caps = CAP_STATES | CAP_UNDO | CAP_RESET | CAP_WIDE | CAP_SHAPE | CAP_QUALITY | CAP_SCANLINES | CAP_LCD_GRID | CAP_CRT | CAP_CURVE | CAP_GLOW |
 	           CAP_PIC_PER_GAME | CAP_CONTROLS | CAP_TURBO | CAP_CHEATS | CAP_CHEAT_EDIT | CAP_CHEAT_SEARCH | CAP_FF | CAP_FF_SOUND | CAP_FF_MODE | CAP_REWIND |
 	           CAP_RA | CAP_SHOT | extra_caps_;
 	cfg.enter_is_cross = req_.enter_is_cross;
@@ -1770,6 +1775,37 @@ void MdPlayer::settings_queue_save()
 
 /* ---- MenuHost ------------------------------------------------------------------------ */
 
+/* Picture > Bezel (Auto, each PNG of overlays/, Off) and Fit picture to bezel: overlays/choice.ini, which the app
+ * reads too (pk_bezel.h). main.cpp loads the new one when bezel_serial() moves. */
+void MdPlayer::bezel_rows()
+{
+	static char names[PKB_LIST_MAX][PKB_NAME];
+	char key[PKB_KEY], cur[PKB_NAME];
+	const int n = pkb_list(root_.c_str(), names);
+	pkb_key(root_.c_str(), game_.c_str(), console_.c_str(), ps_.use_game, key, sizeof key);
+	pkb_get(root_.c_str(), key, cur, sizeof cur);
+	bezel_files_.clear();
+	std::vector<std::string> choices(1, "menu.auto"), onoff;
+	for (int i = 0; i < n; i++) { bezel_files_.push_back(names[i]); choices.push_back(names[i]); }
+	choices.push_back("menu.off");
+	onoff.push_back("menu.off"); onoff.push_back("menu.on");
+	menu_.add_host_row(Menu::PAGE_PICTURE, ROW_BEZEL, "player.bezel", "player.a_png_in_overlays_drawn_over", choices, pkb_index(cur, names, n), ROW_PIC_GLOW);
+	menu_.add_host_row(Menu::PAGE_PICTURE, ROW_BEZELFIT, "player.fit_picture_to_bezel", "player.when_a_bezel_has_a_see", onoff,
+	                   pkb_fit(root_.c_str()), ROW_PIC_GLOW);
+}
+
+void MdPlayer::bezel_choose(int row, int v)
+{
+	if (row == ROW_BEZELFIT) pkb_set(root_.c_str(), "fit", v ? NULL : "0");
+	else {
+		char key[PKB_KEY];
+		const int n = (int) bezel_files_.size();
+		pkb_key(root_.c_str(), game_.c_str(), console_.c_str(), ps_.use_game, key, sizeof key);
+		pkb_set(root_.c_str(), key, v >= 1 && v <= n ? bezel_files_[(size_t) v - 1].c_str() : v == n + 1 ? "off" : NULL);
+	}
+	bezel_serial_++;
+}
+
 void MdPlayer::on_change(int row, int v)
 {
 	switch (row) {
@@ -1792,6 +1828,10 @@ void MdPlayer::on_change(int row, int v)
 	case ROW_PIC_GRID: ps_.grid = clampi(v, 0, 10); g_changed |= CH_GRID; break;
 	case ROW_PIC_GLOW: ps_.glow = clampi(v, 0, 10); g_changed |= CH_GLOW; break;
 	case ROW_PIC_CRT: ps_.crt = clampi(v, 0, 10); g_changed |= CH_CRT; break;
+	case ROW_PIC_CURVE: ps_.curve = clampi(v, 0, 10); g_changed |= CH_CURVE; break;
+	case ROW_BEZEL: case ROW_BEZELFIT:
+		bezel_choose(row, v);
+		return;
 	case ROW_PIC_SCREEN: case ROW_UI_TEXT: case ROW_UI_CONTRAST: case ROW_UI_LANGUAGE:
 	case ROW_UI_THEME: case ROW_UI_TAPMENU:
 		/* shared by every console and the app: display.ini, written at once (a few bytes) */
@@ -1807,7 +1847,7 @@ void MdPlayer::on_change(int row, int v)
 	case ROW_PIC_APPLY:
 		ps_.use_game = v ? 1 : 0;
 		/* "This game" stores every value as now shown; "All games" only what was changed here */
-		g_changed |= CH_USEGAME | (v ? 0x4FFu : 0);
+		g_changed |= CH_USEGAME | (v ? 0x4FFu | CH_CURVE : 0);
 		break;
 	case ROW_SCALER: ps_.scaler = clampi(v, 0, SCALER_CHOICES - 1); g_changed |= CH_SCALER; qsync_ = true; break;     /* no row any more: the launch file and the tests */
 	case ROW_GG_COLORS: ps_.gg_colors = v ? 1 : 0; g_changed |= CH_GGCOL; break;

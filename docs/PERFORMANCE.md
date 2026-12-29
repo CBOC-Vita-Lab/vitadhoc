@@ -121,6 +121,10 @@ dither; harder than a game frame):
 | xBR 2x | 5.46 M -> 2.48 M (2.2x) | 14.36 M -> 7.15 M (2.0x) |
 | xBR 3x | 7.11 M -> 3.26 M (2.2x) | 19.91 M -> 10.19 M (2.0x) |
 
+2.0.5: the blends' weights are sums of the decision masks (they follow from the sub pixel's place), a quarter weight is a shift and add, the other weights
+one rounding multiply, and the 565 rounding is one multiply instead of two 32 bit ones. Same pictures, byte for byte. Guest instructions inside the
+xBR 2x loop per 256x224 frame (qemu, not time): typical 2.30 M -> 2.05 M (11 % fewer), busy 6.58 M -> 5.34 M (19 %), tile map 6.49 M -> 5.17 M (20 %).
+
 (The "before" is the tree's C loop, which the compiler already vectorises on ARM; against the float xBR of the first design note the gain is larger.)
 Model, 444 MHz at IPC 0.7 to 1.0 (2.25 to 3.2 ms per million): xBR 2x of a 256x224 typical picture about 5.6 to 8 ms of one core now against about 12 to 17 ms,
 before the helpers share it. Smaller than the 3x the design hoped for: the four rotations' decisions are about a third of the NEON loop and the blends

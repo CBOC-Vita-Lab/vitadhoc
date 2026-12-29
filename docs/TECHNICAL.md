@@ -537,7 +537,8 @@ Engineering detail behind the [What's New](../CHANGELOG.md) list.
   `overlays/<console>.png`, decoded once per game and drawn over the screen
   after the picture. Settings rows (1.2): Display > Grid strength (1-10,
   `grid_strength` in `vita.ini`, scales the LCD/scanline texture by 20% a
-  step) and Screen overlay (`overlays`), Interface > Screenshot folder
+  step) and Bezel (`overlays/choice.ini`; `overlays = 0` in `vita.ini` turns every bezel
+  off), Interface > Screenshot folder
   (`screenshots`), all written through the bound `vita.ini` document and
   applied at once.
 - **Ten state slots** (`PSP_STATE_SLOT_COUNT` 10, `.st0` to `.st9`): the in-game page, the shelf and the home screen's
@@ -766,6 +767,22 @@ addresses; review them before sharing. The package does not install a clock
 or plugin profile. [Known Issues](../KNOWN-ISSUES.md) lists what still needs
 a Vita.
 
+**When a GBA game stops** (2.0.5; `gpsp/stuck.c`, `fe_host_stuck_check`). After 180
+frames in a row of one of these the log gets one block, at most three a game:
+`why=irq_blocked` (an enabled interrupt is pending and IME or the CPSR's I bit
+keeps it out: the vertical blank handler no longer runs), `why=dead_loop` (no
+interrupt can come and the pc stays in one 64-byte stretch) or `why=smc_storm`
+(over 1000 code writes a frame). `gba_stuck` pc, lr, sp, cpsr, IE/IF/IME, DISPCNT,
+DISPSTAT and which BIOS; `gba_stuck_regs` r0-r12 and four words at the pc;
+`gba_stuck_dma` each channel's control, start type, source>destination+length;
+`gba_stuck_sound` FIFO status and fill, timers 0 and 1; `gba_stuck_jit` the
+recompiler's counters, blocks at RAM mirrors (made/most at once/table full) and
+jumps to nowhere; `gba_stuck_trail` the last 16 blocks that were reached for the
+first time, as frame:pc (bit 0 = Thumb): the way a guest that ran wild went. For
+issue 27 it read `irq_blocked`, a trail through 0x0200xxxx and the reset vector.
+It is text only, a few compares a frame, and an error screen that means to sit
+there gets one too. Test: `app_tests.py --only stuck`.
+
 ## Version 1.3: profiling pass (GBA)
 
 Callgrind on the Linux twin (x86, 1800 frames each) with seven of the owner's
@@ -850,17 +867,61 @@ ARM only), so run_tests.sh shows the cpufix picture as DIFFER between twins.
   the ARM header's `condition ^= 1` turns NV into AL, i.e. an always-taken skip.
   So this is not a crash fix here; it makes NV words emit no code and no skip
   branch, and the test (`cpufix` 24-26) passes with and without the fix.
-- **RAM_MIRROR_FIX** (GBAdhoc `d9052db`, first half; `block_lookup_translate_*`,
-  `RAM_MIRROR_CANON`). IWRAM repeats every 32 KiB and EWRAM every 256 KiB; the
-  lookup gave all aliases one tag but translated at whichever alias asked
-  first, so a canonical caller could run code carrying the alias's pc (`mov r0,
-  pc`, `mov lr, pc`, its exits). The lookup now translates the canonical pc
-  for every alias (one AND). Code that really runs at an alias sees canonical pc
-  values where the GBA shows the alias; upstream took the same trade. The second
-  half (an exit to an aliased pc linked lazily through a dispatch island) is
-  MIPS emitter work and is not ported: the eager link resolves to the canonical
-  block. Test: `cpufix` 27-28 (an alias runs first, then the home address must
-  see its own pc); fails without the fix (saw 0x300e408, 0x2071008).
+- **RAM_MIRROR_FIX** (GBAdhoc `d9052db`) and **RAM_ALIAS_BLOCKS** (2.0.5, issue 27;
+  `ram_tag_at`, `RAM_LOOKUP_TAG`). IWRAM repeats every 32 KiB and EWRAM every
+  256 KiB. Upstream gives all aliases of a RAM word one tag and translates at
+  whichever alias asks first, so a caller at the home address could run code
+  carrying the alias's pc (`mov r0, pc`, `mov lr, pc`, its exits): The Morrow's
+  Golden Country froze. 2.0 to 2.0.4 therefore translated the home address for
+  every alias. That is wrong for code that means to run at a mirror: Pokemon
+  Monomyth copies an overlay to EWRAM and runs it at 0x02F0xxxx, from where a
+  Thumb `BL` reaches IWRAM (0x0300xxxx). At its home address the same `BL` leads
+  into EWRAM data, and every trainer battle froze as it opened. Now each pc has
+  its own translation. The tag array still holds the home address's block start
+  (nothing changes for a game that runs no mirror); a block that starts at
+  another alias has its tag in a hash table by pc (8192 entries, 96 KiB a
+  machine; full = a full cache: flush and start again). What it covers is
+  marked in the tag array like any code, so a write through any alias is seen
+  by the code of all of them and the flush empties both. A scan stops at an
+  alias's end of the region as at the home address's, and at the last mirror
+  it goes on into the next region, as the hardware does. A block's exit into
+  another mirror than its own goes through the dispatcher (`RAM_STRAY_EXITS`):
+  the scan follows data behind a routine (a mixer's samples), whose words
+  branch to every mirror, and translating each exit's exits per mirror had no
+  end: the cache filled four times, the lookup gave up and reset the game
+  (`smc` 29). The MIPS partial retirement keeps the old rule. Tests: `smc`
+  20-25 and 29 (20, 21, 22 and 25 fail on 2.0.4; 21 and 22 fail with upstream's
+  rule), `cpufix` 27-28.
+- **A guest that ran wild cannot hold the frame** (2.0.5; after libretro/gpsp
+  `a4cd6c7`). Only direct branches look at the cycles, so code without one never
+  let `retro_run` return and the whole app hung with it. Indirect branches now
+  look too when an event is 4096 cycles overdue (`indirect_check_events`); RAM
+  blocks cut off for their length or at the end of the region check before they
+  go on (`generate_event_check`); and a RAM block ends after 64 KiB of host code
+  (`BLOCK_CODE_LIMIT`), because 1024 garbage words can compile to more than the
+  RAM cache holds. No game's timing changes. Not taken: `8401fa6` (RAM rewritten
+  over 2048 times a frame goes to the interpreter) and `0ca1938` (jumps to
+  unmapped memory run in the interpreter): here such a jump resets the game
+  (`BADJUMP_SAFE`), and the log names a write storm (`why=smc_storm`).
+- **Tags a flush forgot** (2.0.5; `smcr_note_range`). With kept code
+  (`smc_partial`, the default) a flush clears the tags between the lowest and
+  the highest code address, and two kinds were outside: a block that runs over
+  the region's end (its last address is below its first), and the block whose
+  own lookup found the cache full (its tag is set before its range is noted).
+  Such a tag then named whatever block got its number next: the wrong code ran,
+  or the lookup read before the block table and the app crashed. Tests: `smc`
+  28; a full cache was tested with random words run as code.
+- **Block stores over code** (2.0.5; `arm_stub.S` `block_store_ram`, `x86_stub.S`
+  `smc_cold_store_aligned`, `SMC_STM_MARK`). Only the last word of an STM was
+  checked for translated code, and no word of a Thumb `PUSH {.., lr}`, so a copy
+  loop could leave a short routine's old translation live (pokeemerald-expansion
+  copies its decompressors to the stack with 8-word STMs). A word before the
+  last that lands on code now marks the next word's tag, whose own check hands
+  it on; the last word's store finds the mark and does what any code write does,
+  and the flush clears the marks (`SMC_TAG_SLACK`). `PUSH` stores lr last with
+  the checked store. Ordinary stores are as before; a word of a block store that
+  does not take the stack fast path costs three more instructions. ARMv7 and
+  x86. Tests: `smc` 4, 26, 27.
 - **SMC_STM_FIXED** (GBAdhoc `45bc8d1`) is **not ported**, and neither is the
   partial RAM retirement it is a refinement of. It needs, and the ARM and x86
   backends have none of: (1) the written address and size at the trap (the ARM
@@ -1008,8 +1069,8 @@ and keeps the code separately:
   back after; a kept translation is only revived when its recorded incoming
   flag equals the current one, and a re-translation reproduces its own.
 - **Why a source compare and not a write index.** The compare is exact and needs
-  no write tracking, so it also covers the writes that never trap: STM's earlier
-  words (only an STM's last word is checked), DMA onto untagged code, C writers.
+  no write tracking, so it also covers the writes that never trap: DMA onto
+  untagged code, C writers, and before 2.0.5 an STM's earlier words.
   A page index of "code present" would have to see every one of those. The
   trap itself is unchanged (the stubs are not touched): it needs neither the
   address nor the size, because what to keep is decided at revival.
@@ -1866,3 +1927,76 @@ Also in 2.0, from the commit record:
   link cable (Activision Anthology's two-player test) finds none instead of a
   ghost player. The built-in BIOS now plays the BIOS sound driver, so games that
   leave mixing to it (X-Men: Reign of Apocalypse) are no longer silent.
+
+## Home Screen Icons (GitHub #14)
+
+A game's icon is a tiny title of its own, `VADHnnnnn`, made on the console.
+
+**Not in the 2.0.5 package.** The two programs below are only packed with
+`make vpk BUBBLES=1`; they have not been tried on a console yet. Without them the
+app shows no trace of the feature.
+
+| Part | What it is |
+| --- | --- |
+| `bubble_pkg.c` | the formats: `param.sfo` (byte for byte `vita-mksfoex`'s), 8-bit palette PNGs (median cut, error diffusion, stb's deflate), `template.xml`, the marker `vitadhoc.txt`, the list `bubbles.txt` |
+| `bubble_art.c` | the three pictures from the cover, drawn in memory: icon 128x128, page 840x500, gate 280x158; the name through playerkit's glyphs |
+| `bubble_app.c` | the app's side: staging in `<root>/bubble/pkg`, the request, the answer, which game a tapped icon means |
+| `ui_vita_bubble.h` | the page |
+| `bubble/launcher.c` | `bubble/launcher.bin`, copied into each package as its `eboot.bin` (safe) |
+| `bubble/installer.c`, `install_core.c`, `head_bin.c` | `bubble.bin` (extended permissions): checks, `sce_sys/package/head.bin`, `scePromoterUtilityPromotePkgWithRif` / `scePromoterUtilityDeletePkg` |
+
+**Why a second program.** HENkaku gives a program extended permissions from the
+low bit of the authority id in its own SELF header (`plugin/kernel.c`,
+`parse_headers_patched`): `vita-make-fself` writes `0x2F00000000000001`, or
+`...02` with `-s`. The system's installer refuses a caller without them.
+`eboot.bin` parses files and talks to the network, so it stays `...02`;
+`sceAppMgrLoadExec` starts `bubble.bin` (`...01`) as it starts `snes.bin`, and
+`bubble.bin` starts `eboot.bin` again with `--from-bubble`. With Enable Unsafe
+Homebrew off, HENkaku still starts `bubble.bin`, only without the permissions: it
+finds that out as VitaShell does (`sceIoDevctl("ux0:", 0x3001)` answers
+`0x80010030`), leaves the system's installer alone, answers `step=unsafe`, and
+the app names the setting.
+
+**The dry run.** Whether a console lets the app start `bubble.bin` is not known
+before it was tried, so nothing is offered until it was (`bubble_check`). The
+first start without a launcher's game writes `state=trying` to
+`bubble/check.txt` and starts `bubble.bin`, which opens the installer, writes
+`ok`, `off` (the switch) or `noservice`, and starts the app again: a second or
+two, once. `ok` and `off` offer the row and the Home's button for good. A refusal
+(`refused`, `noservice`) hides them and is asked again by the next version. An app
+that was closed over it finds its own `trying` at the next start, writes `gone`
+and never tries again; delete the file to try once more. The log says
+`EVT bubble_check state= code= offered=`.
+
+**VitaShell's question.** VitaShell looks at the imports of every program in a
+package, not only of `eboot.bin`, and `ScePromoterUtil` in `bubble.bin` makes it
+ask "This package requests extended permissions ... Would you like to continue
+the install?". A package made without `BUBBLES=1` leaves the two programs out: no
+question, and the app offers no icons.
+
+**The order.** (1) `bubbles.txt` gets the new number, marked `new`; a number is
+never used twice. (2) The package is written into `<root>/bubble/pkg`. (3) The
+request `launch/bubble.ini`. (4) `bubble.bin` writes `rc=1 step=started` before it
+touches anything, then checks (our id; nothing of that name on the console or
+registered; below 450 titles; the ids in marker and `param.sfo`, content id included, agree; each PNG
+is of the size and kind the LiveArea takes), writes `head.bin`, promotes,
+and answers in `launch/bubble-result.ini`. (5) `bubble-list.txt` names every icon
+of ours it saw, and the app's list follows it. A cut anywhere leaves either
+no title or a whole one that the next start or the next tap takes into the list.
+Only the system's installer ever writes to the LiveArea's database.
+
+**Deleting** needs both the id (`VADH` and five digits) and the marker with that
+same id inside the title's folder. A title without it is left alone.
+
+**A tap.** The launcher copies its `vitadhoc.txt` to `launch/bubble.txt` and calls
+`psgm:play?titleid=GBAD00001&param=bubble:VADHnnnnn`. The app takes the game from
+`bubbles.txt`, from `bubble.txt` when the list does not know the id, and looks for
+the file name in the game folders when the path is empty. This contract is
+permanent: a launcher is never replaced on the home screen, so later versions
+must keep answering it. A start with a `--from-` argument (back from a player
+program or from `bubble.bin`) ignores the launch URI.
+
+Tests: `tests/bubble/test_bubble.py` (formats against `vita-mksfoex`,
+`vita-pack-vpk` and Pillow; the real installer code over a pretend console) and
+`app_tests.py --only bubble` (the page, the way there and back, taps, a moved and
+a missing game). What only a console shows: the system taking the package.

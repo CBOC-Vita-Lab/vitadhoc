@@ -23,9 +23,12 @@ if os.environ.get("RELEASE_VPK"):
 else:
     VPK = VITA / "VitAdhoc.vpk"
     PINNED = False
-RUNTIME_SHA256 = "d4368ee6af55939927401ae2903d4089b01f453b619fb33a33f5a8813aea705e"  # version 2.0.4
-SNES_SHA256 = "233c07ab43f66036ad9d22560e8e09373b8c7ed8941885de3db9bc670d17dee9"  # version 2.0.4
-MD_SHA256 = "66307ef22f12d33fe1ffebfdd5df547b6a99a3acf3a6e492d977bcc8522ff217"  # version 2.0.4
+RUNTIME_SHA256 = "25fe7c15898d273eca80e53634123990401eb33544e2a4ca738089427f133f94"  # version 2.0.5
+SNES_SHA256 = "fec50a18ebcdcaeb27f2829e10aa5bbe2a854d1854f91d851895a7b2930481c1"  # version 2.0.5
+MD_SHA256 = "16e4a52ce53221f0ee9781f609f44857fd3bf5a170687f6a560a3e90b24e1065"  # version 2.0.5
+# The two programs of the home screen icons (2.0.5); None: the pinned package has none.
+BUBBLE_SHA256 = None  # version 2.0.5
+LAUNCHER_SHA256 = None  # version 2.0.5
 NOTICES = {"licenses/GPL-2.0.txt", "licenses/MPL-2.0.txt", "licenses/Inter-OFL.txt",
            "licenses/Outfit-OFL.txt", "licenses/NotoSansCJK-OFL.txt",
            "licenses/CC-BY-SA-4.0.txt", "notices/THIRD-PARTY.md",
@@ -125,10 +128,22 @@ class ReleasePackageTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(package.read("snes.bin")).hexdigest(), SNES_SHA256)
                 self.assertIsNotNone(MD_SHA256, "Pin md.bin with tools/pin-release.py before release")
                 self.assertEqual(hashlib.sha256(package.read("md.bin")).hexdigest(), MD_SHA256)
+                for name, pin in (("bubble.bin", BUBBLE_SHA256), ("bubble/launcher.bin", LAUNCHER_SHA256)):
+                    with self.subTest(pin=name):
+                        self.assertEqual(hashlib.sha256(package.read(name)).hexdigest() if name in names else None, pin,
+                                         "Pin it with tools/pin-release.py before release")
             else:
                 self.assertIn("eboot.bin", names)
                 self.assertIn("snes.bin", names)
                 self.assertIn("md.bin", names)
+                self.assertEqual("bubble.bin" in names, "bubble/launcher.bin" in names)   # neither with BUBBLES=0
+            # the authority id of each program (SELF header, 0x80): only
+            # bubble.bin (home screen icons) has extended permissions
+            for name in ("eboot.bin", "snes.bin", "md.bin", "bubble/launcher.bin", "bubble.bin"):
+                if name in names:
+                    with self.subTest(permissions=name):
+                        want = 1 if name == "bubble.bin" else 2
+                        self.assertEqual(struct.unpack_from("<Q", package.read(name), 0x80)[0], 0x2F00000000000000 | want)
             for name, source in (*SNES_NOTICES.items(), *MD_NOTICES.items()):
                 with self.subTest(notice=name):
                     self.assertEqual(package.read(name), (ROOT / source).read_bytes())
@@ -160,7 +175,7 @@ class ReleasePackageTests(unittest.TestCase):
             key = data[keys + key:data.index(b"\0", keys + key)].decode()
             fields[key] = data[values + offset:values + offset + size].rstrip(b"\0")
         self.assertEqual(fields["TITLE_ID"], b"GBAD00001")
-        self.assertEqual(fields["APP_VER"], b"02.04")
+        self.assertEqual(fields["APP_VER"], b"02.05")
 
 
 if __name__ == "__main__":

@@ -940,6 +940,13 @@ static vb_tex *atlas(int big)
 static int g_face_swap;
 void vs_set_face_swap(int swap) { g_face_swap = swap ? 1 : 0; }
 
+const uint8_t *vs_icon_bits(int id, int *stride)
+{
+   *stride = VSI_COLS * VSI_BIG;
+   return id < 0 || id >= VS_ICONS ? NULL
+          : vsi_big + (id / VSI_COLS) * VSI_BIG * *stride + (id % VSI_COLS) * VSI_BIG;
+}
+
 void vs_icon(int id, float cx, float cy, float size, uint32_t rgba)
 {
    int big = size > (float)VSI_SMALL * 1.2f, cell;

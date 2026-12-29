@@ -18,5 +18,9 @@
 #define STBI_NO_BMP          /* we keep the streaming BMP reader in ui_psp.c */
 #define STBI_NO_SIMD
 #define STBI_NO_THREAD_LOCALS
+/* a PNG that unpacks to more than its size says must not take the whole heap */
+#define STBI_MALLOC(n) malloc(n)
+#define STBI_FREE(p) free(p)
+#define STBI_REALLOC_SIZED(p, was, now) ((now) > (32u << 20) ? NULL : realloc(p, now))
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"

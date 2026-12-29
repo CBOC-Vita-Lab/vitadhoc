@@ -3973,6 +3973,9 @@ bool memory_read_savestate(const u8 *src)
   RW_MARK_ALL();             /* and EWRAM, for the rewind's own map */
   }
 
+  /* REG_WAITCNT came back without its write handler: the wait states too. */
+  reload_timing_info();
+
   return true;
 }
 

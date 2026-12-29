@@ -2799,10 +2799,14 @@ typedef struct {
    unsigned stem_hash;
    int next_same;
 } af_item;
-enum { AF_HAVE_BOX = 1u << AK_KINDS };
+enum { AF_HAVE_BOX = 1u << AK_KINDS,
+       AF_AGAIN = 2u << AK_KINDS };    /* its cover failed: again this visit */
 typedef struct { char *path, *name; uint64_t at; } af_failure;
 #define AF_FAILURES 128
+#ifndef AF_COOLDOWN
 #define AF_COOLDOWN 30000000u
+#endif
+#define AF_AGAIN_MAX (20u * (uint64_t)AF_COOLDOWN)
 static af_failure g_failures[AF_FAILURES];
 
 static void failures_clear(void)
@@ -2867,6 +2871,16 @@ static void item_mark(af_item *item, unsigned bits, int *box_done, int *title_do
    if (added & (1u << AK_BOX)) (*box_done)++;
    if (added & (1u << AK_TITLE)) (*title_done)++;
    progress_publish(*box_done, *title_done);
+}
+
+/* A cover whose download failed is asked for again in this same visit: after
+ * the cool-down, then after twice as long each time.  (It was marked as looked
+ * at, and stayed missing until the list was opened anew.) */
+static void item_again(af_item *item, uint64_t *again_at, uint64_t wait)
+{
+   item->checked |= AF_AGAIN;
+   if (!*again_at)
+      *again_at = worker_now() + wait;
 }
 
 static int *stem_index_build(const af_list *list, af_item *items, unsigned *mask_out)
@@ -3102,7 +3116,7 @@ static void thread_main(void *arg)
    int box_done = 0, title_done = 0;
    int focus_served = 0, focus_warmed = 0, inventory_dirty = 0;
    int titles_seen = -1;
-   uint64_t backoff_until = 0;
+   uint64_t backoff_until = 0, again_at = 0, again_wait = AF_COOLDOWN;
    (void)arg;
    for (k = 0; k < AK_KINDS; k++)
       missing_load(k);
@@ -3134,7 +3148,8 @@ static void thread_main(void *arg)
          box_i = title_i = warm_i = box_done = title_done = fails = 0;
          titles_seen = -1;
          inventory_dirty = 1;
-         backoff_until = 0;
+         backoff_until = again_at = 0;
+         again_wait = AF_COOLDOWN;
          A_STORE(g_prog_total, l->n);
          A_STORE(g_prog_seen, 0);
          A_STORE(g_prog_have, 0);
@@ -3161,7 +3176,8 @@ static void thread_main(void *arg)
          }
          box_i = title_i = warm_i = box_done = title_done = fails = focus_served = 0;
          focus_warmed = 0;
-         backoff_until = 0;
+         backoff_until = again_at = 0;
+         again_wait = AF_COOLDOWN;
          inventory_dirty = 1;
          A_STORE(g_prog_seen, 0);
          say("art_fetch retry%s%s", "", "");
@@ -3175,7 +3191,8 @@ static void thread_main(void *arg)
          prefetch_cancel();
          missing_flush_all();
          for (k = 0; k < l->n; k++)
-            items[k].checked &= ~(1u << AK_BOX);
+            items[k].checked &= ~((1u << AK_BOX) | AF_AGAIN);
+         again_at = 0;
          box_i = warm_i = box_done = 0;
          progress_publish(box_done, title_done);
          inventory_dirty = 1;
@@ -3287,6 +3304,19 @@ static void thread_main(void *arg)
       while (titles_now && title_i < l->n &&
              (items[title_i].checked & (1u << AK_TITLE))) title_i++;
       online_now = online_check(0);
+      if (again_at && box_i >= l->n && online_now && worker_now() >= again_at)
+      {
+         for (k = 0; k < l->n; k++)
+            if (items[k].checked & AF_AGAIN)
+            {
+               items[k].checked &= ~((1u << AK_BOX) | AF_AGAIN);
+               box_done--;
+               if (k < box_i) box_i = k;
+            }
+         again_at = 0;
+         if (again_wait < AF_AGAIN_MAX) again_wait *= 2;
+         progress_publish(box_done, title_done);
+      }
       work_left = (box_i < l->n) || (titles_now && title_i < l->n) ||
                   (warm_i < l->n) || (focus_idx >= 0 && !focus_served);
       A_STORE(g_prog_busy, online_now && work_left);
@@ -3314,6 +3344,8 @@ static void thread_main(void *arg)
                   continue;
                }
                if (r < 0) failure_record(focus->path, focus->name);
+               if (r < 0 || r == 2)
+                  item_again(&items[focus_idx], &again_at, again_wait);
                focus_served = 1;
                continue;
             }
@@ -3406,6 +3438,8 @@ static void thread_main(void *arg)
             }
             else
                fails = 0;
+            if (pass_kind == AK_BOX && (r < 0 || r == 2))
+               item_again(&items[idx], &again_at, again_wait);
             if (pass_kind == AK_BOX && (items[idx].checked & (1u << AK_BOX)))
                box_i++;
             else if (pass_kind == AK_TITLE && (items[idx].checked & (1u << AK_TITLE)))

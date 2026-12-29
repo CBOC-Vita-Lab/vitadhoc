@@ -2,6 +2,8 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "menu_load.h"
+#include "cover_preload.h"
+_Static_assert(CP_EDGE == ML_TILE_EDGE, "one tile size");
 #include "menu_files_private.h"
 #include "gamedb.h"
 #include "i18n.h"
@@ -605,51 +607,6 @@ static int mf_decode(const unsigned char *file, size_t len, int title,
    return ML_OK;
 }
 
-/* These are Home's hm_square/hm_round pixel rules, without UI state. */
-static int mf_square(const uint32_t *src, int sw, int sh, uint32_t *dst)
-{
-   int edge = ML_TILE_EDGE, s = sw < sh ? sw : sh;
-   int x0 = (sw - s) / 2, y0 = (sh - s) / 2, x, y;
-   for (y = 0; y < edge; y++)
-   {
-      if (mf_cancelled()) return ML_CANCELLED;
-      for (x = 0; x < edge; x++)
-         if (s >= edge * 2)
-         {
-            int ax = x0 + x * s / edge, bx = x0 + (x + 1) * s / edge;
-            int ay = y0 + y * s / edge, by = y0 + (y + 1) * s / edge, u, v;
-            unsigned r = 0, g = 0, b = 0, n = 0;
-            for (v = ay; v < by; v++) for (u = ax; u < bx; u++)
-            {
-               uint32_t c = src[v * sw + u];
-               r += c & 255; g += (c >> 8) & 255; b += (c >> 16) & 255; n++;
-            }
-            if (!n) n = 1;
-            dst[y * edge + x] = 0xff000000u | (b / n) << 16 | (g / n) << 8 | r / n;
-         }
-         else dst[y * edge + x] = src[(y0 + y * s / edge) * sw + x0 + x * s / edge];
-   }
-   return ML_OK;
-}
-static void mf_round(uint32_t *px)
-{
-   int edge = ML_TILE_EDGE, r = 20, x, y, c;
-   for (c = 0; c < 4; c++) for (y = 0; y < r; y++) for (x = 0; x < r; x++)
-   {
-      int sx, sy, hits = 0;
-      for (sy = 0; sy < 4; sy++) for (sx = 0; sx < 4; sx++)
-      {
-         float dx = (float)r - ((float)x + ((float)sx + 0.5f) / 4.0f);
-         float dy = (float)r - ((float)y + ((float)sy + 0.5f) / 4.0f);
-         if (dx * dx + dy * dy <= (float)(r * r)) hits++;
-      }
-      {
-         int xx = (c & 1) ? edge - 1 - x : x, yy = (c & 2) ? edge - 1 - y : y;
-         uint32_t *p = px + yy * edge + xx;
-         *p = (*p & 0xffffffu) | (((*p >> 24) * (unsigned)hits / 16u) << 24);
-      }
-   }
-}
 static int mf_output(const uint32_t *src, unsigned w, unsigned h,
                         int tile, int title, menu_load_result *out)
 {
@@ -677,9 +634,7 @@ static int mf_output(const uint32_t *src, unsigned w, unsigned h,
    g_used += bytes; g_output_bytes = bytes; mf_memory();
    if (tile)
    {
-      if (mf_square(src, (int)w, (int)h, p) == ML_CANCELLED)
-      { free(p); g_used -= bytes; g_output_bytes = 0; mf_memory(); return ML_CANCELLED; }
-      mf_round(p);
+      cover_tile_shape(src, (int)w, (int)h, p);
    }
    else for (y = 0; y < oh; y++)
    {

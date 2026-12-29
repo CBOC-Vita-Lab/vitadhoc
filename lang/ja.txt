@@ -9,6 +9,16 @@ app.could_not_be_read	読み込めませんでした
 app.could_not_check_for_updates	更新を確認できませんでした
 app.end_the_network_game_first	先にネットワークゲームを終了してください。
 app.fps	%u.%u fps (%u)
+app.import_failed	取り込み失敗。セーブは変わっていません
+app.import_none	他のセーブがありません。import/ に置いてください
+app.import_not_used	取り込めません。セーブは変わっていません
+app.import_same	そのセーブは今のものと同じです
+app.import_staged	次回の起動から使います。X: 取り消し
+app.import_staged_old	古いセーブです。次回の起動から使います。X: 取り消し
+app.import_undone	取り消しました。今のセーブのままです
+app.import_used	取り込みました。前のセーブは backups にあります
+app.import_used_new	取り込んだセーブを使用中
+app.import_waiting	import/ に別のセーブがあります
 app.it_is_damaged_or_packed_in	破損しているか、このアプリで読めない形式で圧縮されています。
 app.it_is_encrypted_or_packed_in	暗号化されているか、このアプリで読めない形式で圧縮されています。
 app.its_block_is_over_mb_too	ブロックが%lu MBを超えており、展開できません。
@@ -25,6 +35,28 @@ app.save_from_retroarch_kept_in_sync	RetroArchのセーブデータ - 同期中
 app.save_imported_from	%sからセーブデータを取り込みました
 app.stop_mystery_gift_first	先にミステリーギフトを止めてください。
 app.stop_the_two_player_game_on	先にこのVitaの2人プレイを止めてください。
+app.sync_both	両方のセーブが同時に変わりました。両方とも残し、コピーは backups にあります
+app.sync_both_failed	両方のセーブが同時に変わり、バックアップできませんでした
+app.sync_copy_failed	RetroArchの新しいセーブをコピーできません。上書きはしていません (%s)
+app.sync_differ	ここのセーブとRetroArchのセーブ (%s) が違います。両方残しました
+app.sync_differ_failed	ここのセーブとRetroArchのセーブが違い、バックアップできませんでした
+app.sync_export_already	すでにあります: %s
+app.sync_export_failed	書き出せません (%s)。何も変わっていません
+app.sync_export_no_backup	書き出せません。元のファイルをバックアップできません (%s)
+app.sync_export_no_save	このゲームにはまだセーブがありません
+app.sync_export_ok	コピーを保存しました: %s
+app.sync_export_owned	%s.sav は同じ名前の %s ゲームのものです
+app.sync_export_plain	セーブはすでに通常のファイルです: %s
+app.sync_nothing_overwritten	%s。上書きはしていません (%s)
+app.sync_now_also	セーブを %s にも保存しました。RetroArchで使えます
+app.sync_now_also_older	セーブを %s にも保存しました。RetroArchの古いセーブは backups にあります
+app.sync_ours_newer	ここのセーブの方が新しいです。RetroArchの古いセーブは backups にあります
+app.sync_ours_no_backup	セーブをバックアップできませんでした
+app.sync_ra_copy_failed	RetroArch用のコピーを書き込めませんでした
+app.sync_ra_newer	RetroArchの新しいセーブを使用 - 同期中
+app.sync_ra_newer_not_used	RetroArchの新しいセーブは未使用。今のセーブをバックアップできませんでした
+app.sync_ra_no_backup	RetroArchのセーブをバックアップできませんでした
+app.sync_ra_older_no_backup	RetroArchの古いセーブをバックアップできませんでした
 app.the_7z_file_could_not_be	7zファイルを開けませんでした。
 app.the_game_could_not_be_read	ゲームを読み込めませんでした
 app.the_game_in_it_could_not	中のゲームを展開できませんでした。
@@ -61,6 +93,27 @@ btntest.rear_top_right	背面 右上
 btntest.right_left_rewind_right_fast_forward	右: 左で巻き戻し、右で早送り
 btntest.right_stick	右スティック
 btntest.sticks_and_touch	スティックとタッチ
+bubble.a_tap_on_it_opens_this_game	ほかのアプリと並ぶ専用アイコンです。タップすると、このゲームが前回の続きから始まります。
+bubble.add	ホーム画面に追加
+bubble.adding	%sをホーム画面に追加しています
+bubble.home_screen_icon	ホーム画面のアイコン
+bubble.keep_it	残す
+bubble.making_the_icon	アイコンを作成しています...
+bubble.not_on_the_home_screen	ホーム画面にありません
+bubble.on_the_home_screen	ホーム画面にあります
+bubble.one_moment	お待ちください...
+bubble.put_the_file_back	ファイルを元に戻すと、アイコンはまた使えます。
+bubble.remove	ホーム画面から削除
+bubble.remove_the_icon	アイコンを削除
+bubble.removing	%sをホーム画面から削除しています
+bubble.that_file_name_cannot_have_one	このファイル名ではアイコンを作れません。
+bubble.that_is_the_most	アイコンは%d個までです。先に1つ削除してください。
+bubble.the_icon_could_not_be_written	アイコンをカードに書き込めませんでした。
+bubble.the_memory_card_is_too_full	メモリーカードの空きが足りません。
+bubble.this_game_was_not_found	ゲームが見つかりません
+bubble.vitadhoc_closes_for_a_moment	VitAdhocは一度閉じてから戻ってきます。
+bubble.vitadhoc_is_not_installed	VitAdhocがインストールされていません。もう一度インストールしてから、このアイコンをタップしてください。
+bubble.your_game_and_its_saves_stay	アイコンを削除しても、ゲームとセーブデータは残ります。
 cheats.6_or_8_letters_game_genie	6または8文字 (Game Genie) かAAAA:VV (RAM)。コードは+でつなぎます。
 cheats.8_digits_gameshark_or_3_3	8桁 (GameShark) か3-3-3桁 (Game Genie)。コードは+でつなぎます。
 cheats.8_digits_space_4_digits_codebreaker	8桁、スペース、4桁 (CodeBreaker) か8桁 (GameShark、Action Replay)。行は+でつなぎます。
@@ -221,6 +274,7 @@ hint.sq_save_r_undo_o_back	{sq} セーブ   R 元に戻す   {o} 戻る
 hint.to_leave_hold_start_select_or	終了: START + SELECTを長押し、またはこの行に指を置く
 hint.tri_add_a_code_select_find	{tri} コード追加   SELECT 検索   START メモリー検索   {o} 戻る
 hint.up_down_scroll_l_r_page	UP/DOWN スクロール   L/R ページ   {o} 戻る
+hint.x_add_o_back	{x} 追加   {o} 戻る
 hint.x_add_remove_sq_rename_tri	{x} 追加/削除   {sq} 名前変更   {tri} 削除   {o} 戻る
 hint.x_back_o_back	{x} 戻る   {o} 戻る
 hint.x_change_dpad_move_change_o	{x} 変更   DPAD 移動/変更   {o} 戻る
@@ -246,6 +300,7 @@ hint.x_open_and_join_o_back	{x} 開いて参加   {o} 戻る
 hint.x_open_dpad_move_o_back	{x} 開く   DPAD 移動   {o} 戻る
 hint.x_open_o_back_auto_fire	{x} 開く   {o} 戻る      AとBの連射
 hint.x_rebind_sq_none_tri_default	{x} 割り当て   {sq} なし   {tri} 初期値   {o} 戻る      空欄 = 無効
+hint.x_remove_o_back	{x} 削除   {o} 戻る
 hint.x_reset_o_back_blank_disabled	{x} リセット   {o} 戻る      空欄 = 無効
 hint.x_retry_missing_dpad_move_o	{x} 未取得を再試行   DPAD 移動   {o} 戻る
 hint.x_select_dpad_change_o_resume	{x} 決定   DPAD 変更   {o} 再開
@@ -330,7 +385,7 @@ home.settings	設定
 home.slot	スロット%d
 home.star	お気に入り
 home.starred	お気に入り
-home.start_over	最初から
+home.start_over	タイトルから
 home.step	コマ送り
 home.the_games_you_have_not_started	まだ始めていないゲームがここに出ます。
 home.the_games_you_play_show_up	遊んだゲームが新しい順にここに出ます。
@@ -500,14 +555,21 @@ mgift.not_listening	待ち受けしていません
 mgift.open_mystery_gift_in_the_game	ゲーム内でMYSTERY GIFTを開いてください
 mgift.this_game_has_no_wireless	このゲームにはワイヤレス機能がありません
 mgift.waiting_for_a_gift	おくりものを待っています
+notice.it_was_not_finished_please_try	途中で終わりました。もう一度お試しください。
 notice.please_try_again_in_a_moment	しばらくしてからもう一度お試しください。
 notice.storage_is_still_busy	ストレージが使用中です
 notice.the_file_may_be_damaged_or	ファイルが破損しているか、この機種用のゲームではない可能性があります。
 notice.the_game_was_closed	ゲームを閉じました
+notice.the_home_screen_is_full	ホーム画面がいっぱいです。先にアプリを削除してください。
+notice.the_icon_could_not_be_added	アイコンを追加できませんでした
+notice.the_icon_could_not_be_removed	アイコンを削除できませんでした
+notice.the_installer_was_not_allowed	インストーラーの起動が許可されませんでした。
 notice.the_launch_file_could_not_be	起動ファイルを書き込めませんでした。
 notice.the_launcher_s_path_was_used	ランチャーのパスを書かれたとおりに使用しました。
+notice.the_system_said_no	システムに拒否されました (%s, 0x%08X)。
 notice.the_two_player_game_could_not	2人プレイを開始できませんでした
 notice.this_game_could_not_be_started	このゲームを起動できませんでした
+notice.turn_on_enable_unsafe_homebrew	HENkaku SettingsでEnable Unsafe Homebrewをオンにしてください。
 notice.use_same_wi_fi_or_online	2人プレイには「同じWi-Fi」か「オンライン」を使ってください。
 online.a_compressed_zip_or_7z_cannot_be	圧縮された.zipや.7zはここでは確認できません。ゲームフォルダに展開してください。
 online.a_game	ゲーム
@@ -845,6 +907,7 @@ settings.account	アカウント
 settings.achievement_indicators	実績インジケーター
 settings.achievements	実績
 settings.ambient_glow	アンビエントグロー
+settings.bezel_fit	画面をベゼルに合わせる
 settings.button_mapping	ボタン割り当て
 settings.button_test	ボタンテスト
 settings.camera	カメラ
@@ -855,6 +918,7 @@ settings.controls	操作
 settings.cover_picture	カバー画像
 settings.covers	カバー
 settings.cpu_speed	CPU速度
+settings.crt_curve	CRTの湾曲
 settings.crt_mask	CRTマスク
 settings.direction	向き
 settings.display	表示
@@ -900,6 +964,7 @@ settings.help.auto_games_that_use_the_zapper	自動: Zapper対応ゲームはタ
 settings.help.auto_on_where_the_game_has	自動: ゲームに搭載されていればオン。次回の起動から。
 settings.help.auto_suits_most_fewer_frames_react	自動が無難。少ないほど反応が速く、多いほどなめらか。
 settings.help.auto_uses_the_vita_s_fourth	自動: 使えるなら4つ目のコアを使います。次のゲームから。
+settings.help.bezel_fit	透明な窓があるベゼルでは、窓の中に画面を収めます。
 settings.help.bigger_text_in_the_menus_of	アプリとプレーヤーのメニューの文字を大きくします。
 settings.help.black_and_white_games_grey_or	白黒ゲーム: グレーか元のLCDの色合い。カラーは元のまま。
 settings.help.brighter_text_and_clearer_edges_in	アプリとプレーヤーのメニュー文字を明るく、くっきりします。
@@ -914,6 +979,7 @@ settings.help.colours_exactly_as_the_game_sends	ゲームが出力したまま�
 settings.help.controller_a_zapper_game_is_played	コントローラー: Zapperゲームをパッドで。次回の起動から。
 settings.help.copy_saves_and_states_from_the	ルーム共有中のVitaからセーブとステートをコピーします。
 settings.help.cross_is_a_and_confirms_in	×がAで、メニューでは決定になります。○がBです。
+settings.help.crt_curve	ブラウン管のように画面を曲げ、角を丸く暗くします。1は弱く、10は強くなります。
 settings.help.dark_lines_between_the_rows_like	テレビのように行間に暗い線。1が薄く、10が濃い。
 settings.help.dark_or_light_menus	メニューを暗くするか明るくするか。
 settings.help.darkens_a_thin_line_under_every	画素の各行の下に細い暗線を入れます。
@@ -945,6 +1011,7 @@ settings.help.how_large_the_game_is_drawn	ゲームを描く大きさ。3倍が�
 settings.help.how_much_sunlight_the_cartridge_s	カートリッジの太陽センサーが受ける日光の量。
 settings.help.how_strongly_a_turn_or_a	回転や傾きの感じ方の強さ。
 settings.help.how_this_game_links_link_cable	このゲームの通信方法: 通信ケーブルかワイヤレスアダプター。
+settings.help.import_save	{x}: import/ や他のエミュレーターから取り込みます。
 settings.help.measured_mhz	実測: %u MHz%s
 settings.help.measured_not_known	実測: 不明
 settings.help.mmpx_at_twice_its_size_crisp	MMPXで2倍。くっきりしたドット絵で、負荷は軽め。
@@ -961,7 +1028,7 @@ settings.help.off_try_this_if_the_picture	オフ: 映像に不具合が出たと
 settings.help.only_start_select_or_l_r	START + SELECT (またはL + R + START) のみで開きます。
 settings.help.pictures_a_game_prints_are_saved	ゲームの印刷画像はprints/に保存。通信中はオフ。
 settings.help.play_this_game_with_a_friend	フレンドとこのゲームを遊びます。1人がホスト、1人が参加。
-settings.help.put_a_png_in_ux0_data	ux0:data/GBAdhoc/overlays/のPNGでゲームに枠を付けます。
+settings.help.put_a_png_in_ux0_data	ベゼルのPNGを ux0:data/GBAdhoc/overlays/ に置き、ここで選びます。
 settings.help.redraws_curves_and_diagonals_smoothly_the	曲線と斜線をなめらかに描き直します。最も負荷が高いです。
 settings.help.rest_on_a_game_in_the	ホームで選んだままにすると、直前10秒のプレイが流れます。
 settings.help.restart_the_app_to_apply	。アプリを再起動すると反映されます
@@ -1027,14 +1094,17 @@ settings.help.x_a_copy_retroarch_can_use	{x}: RetroArchが探す場所に、使�
 settings.help.x_a_picture_of_your_own	{x}: 一覧で選んだゲームのカバーに、自分の画像を設定します。
 settings.help.x_a_plain_sav_beside_the_game	{x}: ゲームの隣に普通の.savを作ります (mGBA、SameBoyなど)。
 settings.help.x_add_a_folder_ux0_roms	{x}: フォルダー (ux0:ROMS/GBA) を追加、または選んで削除。
+settings.help.x_an_icon_for_the_game_picked	{x}：このゲームのアイコンをホーム画面に置きます。
 settings.help.x_check_now_off_no_check	{x}: 今すぐ確認。オフ: 頼まない限り確認しません。
 settings.help.x_check_now_once_a_day	{x}: 今すぐ確認。1日1回GitHubで新版を確認します。
 settings.help.x_type_a_folder_ux0_pictures	{x}: 保存先 (例 ux0:pictures/VitAdhoc)。空欄: screenshots/
-settings.help.your_picture_from_overlays_over_the	overlays/の画像をゲームに重ねます (gba.png、gb.png、gbc.png、またはゲーム名)。
+settings.help.your_picture_from_overlays_over_the	overlays/ のベゼルを重ねます。自動はゲーム名か本体名のPNGを使います。
 settings.help.your_retroachievements_org_account	retroachievements.orgのアカウント。
 settings.help.zapper_touch_the_screen_to_aim	Zapper: 画面をタッチして狙い、撃ちます。次回の起動から。
 settings.high_contrast	ハイコントラスト
+settings.home_screen_icon	ホーム画面アイコン
 settings.image_quality	画質
+settings.import_save	他のエミュレーターから取り込み
 settings.interface	インターフェース
 settings.join_a_share	共有に参加
 settings.join_online	オンラインで参加
@@ -1067,7 +1137,7 @@ settings.save_type	セーブタイプ
 settings.scanlines	スキャンライン
 settings.screen	画面
 settings.screen_fill	画面の埋め方
-settings.screen_overlay	画面オーバーレイ
+settings.screen_overlay	ベゼル
 settings.screen_size	画面サイズ
 settings.screenshot_button_combo	スクリーンショットのボタン
 settings.screenshot_folder	スクリーンショットの保存先
@@ -1087,6 +1157,7 @@ settings.two_players	2人プレイ
 settings.value.444_mhz_standard	444 MHz (標準)
 settings.value.500_mhz_fast	500 MHz (高速)
 settings.value.accurate	高精度
+settings.value.added	追加済み
 settings.value.all_games	%sのすべて
 settings.value.as_held_at_the_start	開始時の向き
 settings.value.as_the_vita	 (Vita準拠)
@@ -1128,6 +1199,7 @@ settings.value.marquee	マーキー
 settings.value.min	%d分
 settings.value.most_played_first	よく遊ぶ順
 settings.value.no_game	ゲームなし
+settings.value.none	なし
 settings.value.none_shade	なし (濃淡)
 settings.value.normal	標準
 settings.value.normal_pitch	、通常の音程
@@ -1386,6 +1458,8 @@ toast.hardcore_mode_rewind_is_off	ハードコアモード: 巻き戻しは使�
 toast.hardcore_mode_starting_from_the_save	ハードコアモード: セーブデータから開始します
 toast.hardcore_mode_states_cannot_be_loaded	ハードコアモード: ステートはロードできません
 toast.horizontal_circle_a_cross_b	横持ち: {o} = A、{x} = B
+toast.is_off_the_home_screen	%sをホーム画面から削除しました
+toast.is_on_the_home_screen	%sをホーム画面に追加しました
 toast.joined	%sに参加しました
 toast.joined_2	%sが%sに参加しました
 toast.leaderboard_attempt	リーダーボード挑戦: %s
@@ -1425,6 +1499,7 @@ toast.patched_since_it_was_left_starting	前回の終了後にパッチ済み: �
 toast.pause_is_off_during_a_link	通信中は一時停止は使えません
 toast.player_2_plays_on_the_touch	プレイヤー2はタッチスクリーンで遊びます
 toast.press_the_same_button_again_to	同じボタンをもう一度押すとRetroAchievementsからサインアウト
+toast.press_up_again_to_start_at	もう一度上でタイトルから開始（「続ける」は上書き）
 toast.print_could_not_be_saved	印刷を保存できませんでした
 toast.printed_saved_to_prints	印刷: prints/に保存しました
 toast.retroachievements	RetroAchievements: %s

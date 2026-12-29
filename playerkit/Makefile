@@ -55,7 +55,7 @@ $(B)/linux/tests/menu_walk.o: tests/menu_walk.cpp tests/harness.h $(wildcard src
 i18n-check:
 	python3 tools/gen_strings.py --check
 
-test: i18n-check scale-check $(B)/unit_tests $(B)/menu_walk $(B)/vita_gxm $(B)/handoff_tsan $(B)/cores_tsan $(B)/spin_tsan stdio_lock link-test ra-test
+test: i18n-check scale-check $(B)/unit_tests $(B)/menu_walk $(B)/vita_gxm $(B)/handoff_tsan $(B)/cores_tsan $(B)/spin_tsan stdio_lock rename_guard link-test ra-test
 	TZ=UTC $(B)/unit_tests
 	TZ=UTC $(B)/menu_walk $(SHOTS)
 	$(B)/vita_gxm
@@ -147,6 +147,11 @@ stdio_lock:
 	$(B)/stdio_wrapped
 	$(CC) -O1 -g -fsanitize=thread -DWRAPPED -Itests/stdio_lock tests/stdio_lock/test_stdio_lock.c tests/stdio_lock/fake_sfp.c vita/pk_stdio_lock.c $(STDIO_WRAP) -o $(B)/stdio_wrapped_tsan -pthread
 	$(B)/stdio_wrapped_tsan
+.PHONY: rename_guard
+rename_guard:
+	@mkdir -p $(B)
+	$(CC) -O1 -g -Wall -Wextra tests/rename_guard/test_rename.c vita/pk_rename.c -o $(B)/rename_guard
+	cd $(B) && ./rename_guard
 .PHONY: stdio_lock
 
 tsan: $(B)/handoff_tsan $(B)/cores_tsan $(B)/spin_tsan

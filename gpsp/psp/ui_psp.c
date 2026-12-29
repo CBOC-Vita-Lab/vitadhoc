@@ -513,6 +513,9 @@ static int g_share_req;
 #ifdef VITA
 static int g_cover_req;      /* Settings > Cover picture: X pressed        */
 static int g_cover_row;      /* 0 no game, 1 automatic, 2 a cover of its own */
+static int g_bubble_req;     /* Settings > Home screen icon: X pressed     */
+static int g_bubble_row;     /* 0 no game, 1 none, 2 it has one            */
+int bubble_offered(void);    /* this console can make them (bubble_app.h)  */
 #endif
 static char g_state_base[PSP_FILE_PATH_CAP];
 static int g_state_slot = 1;
@@ -2568,7 +2571,9 @@ enum { SET_HDR_WL, SET_NAME, SET_CONN, SET_ROOM, SET_LINKMODE, SET_DELAY,
        SET_SGB,
        SET_COLOR, SET_BLEND, SET_WIDE, SET_WFILL, SET_GRID, SET_LCDGRID,
        SET_CRT,      /* 2.0: CRT mask 0..10, beside Scanlines and LCD grid */
-       SET_OVERLAY,
+       SET_CURVE,    /* CRT curve 0..10 (pk_curve.h) */
+       SET_OVERLAY,  /* the bezel: Auto / a PNG of overlays/ / Off */
+       SET_BEZELFIT, /* the picture inside the bezel's window */
        SET_WSBLEND,  /* 1.4: WonderSwan profile only (set_row_shown) */
        SET_NESWIDE,  /* 1.4: NES profile only */
        SET_NESPAL,   /* 2.0: NES profile only: PAL games speed (Smooth 50 Hz / True 50 Hz) */
@@ -2596,7 +2601,10 @@ enum { SET_HDR_WL, SET_NAME, SET_CONN, SET_ROOM, SET_LINKMODE, SET_DELAY,
         * in game, when it has achievements (ra_vita.h). */
        SET_HDR_RA, SET_RA_ACCOUNT, SET_RA_HARDCORE, SET_RA_LIST,
        SET_RA_INDIC,      /* 2.0: challenge / progress / leaderboard indicators */
-       SET_HDR_LIB, SET_NAMES, SET_COVERPIC, SET_SYNCRA, SET_FOLDERS, SET_SORT,
+       SET_HDR_LIB,
+       SET_BUBBLE,        /* 2.0.5: a home screen icon for the game picked (ui_vita_bubble.h); first, so the rows below keep their
+                           * count from the top wrapping up */
+       SET_NAMES, SET_COVERPIC, SET_SYNCRA, SET_FOLDERS, SET_SORT,
        SET_HDR_THIS, SET_SAVETYPE, SET_CLOCK, SET_OWN_LOOK, SET_MOTION, SET_SENS,
        SET_REVERSE, SET_LEVEL, SET_SUN,
        /* 1.4: a WonderSwan game's (set_row_shown), after every other row
@@ -2615,6 +2623,8 @@ enum { SET_HDR_WL, SET_NAME, SET_CONN, SET_ROOM, SET_LINKMODE, SET_DELAY,
        /* 1.4: the running game's save as a plain file for other emulators
         * (docs/SAVES.md; ui_host_export_save) */
        SET_EXPORT,
+       /* another emulator's save in its place (ui_host_import_save) */
+       SET_IMPORT,
        /* 1.4: a one-line About: facts, not settings (read-only rows) */
        SET_HDR_ABOUT, SET_ABOUT_UPDATE, SET_ABOUT_CORE4,
        /* The plain choices of the controls come before Button mapping,
@@ -2731,7 +2741,9 @@ static const struct { unsigned char header; const char *label; } set_rows[SET_CO
    { 0, TR_KEY("settings.scanlines") },          /* 0..10, like the players' */
    { 0, TR_KEY("settings.lcd_grid") },           /* 0..10 */
    { 0, TR_KEY("settings.crt_mask") },           /* 0..10 */
+   { 0, TR_KEY("settings.crt_curve") },          /* 0..10 */
    { 0, TR_KEY("settings.screen_overlay") },
+   { 0, TR_KEY("settings.bezel_fit") },
    { 0, TR_KEY("settings.smooth_75_hz_motion") },
    { 0, TR_KEY("settings.wide_view") },
    { 0, TR_KEY("settings.pal_games_speed") },
@@ -2784,6 +2796,7 @@ static const struct { unsigned char header; const char *label; } set_rows[SET_CO
    { 0, TR_KEY("settings.achievements") },
    { 0, TR_KEY("settings.achievement_indicators") },
    { 1, TR_KEY("settings.library") },
+   { 0, TR_KEY("settings.home_screen_icon") },
    /* 1.4: Game title / File name (GitHub #16).  First under the header, so
     * the walkers that wrap up from the top to Cover picture, Game folders
     * and Game order keep their counts. */
@@ -2827,6 +2840,7 @@ static const struct { unsigned char header; const char *label; } set_rows[SET_CO
    { 0, TR_KEY("settings.rear_touch_panel") },
    { 0, TR_KEY("settings.port_2") },
    { 0, TR_KEY("settings.export_save_for_other_emulators") },
+   { 0, TR_KEY("settings.import_save") },
    { 1, TR_KEY("settings.about") },
    { 0, TR_KEY("settings.check_for_updates") },
    { 0, TR_KEY("settings.extra_cpu_core") },
@@ -2884,6 +2898,8 @@ static int set_row_shown(int idx)
    if (idx == SET_HDR_LIB || idx == SET_SORT || idx == SET_FOLDERS ||
        idx == SET_SYNCRA || idx == SET_COVERPIC || idx == SET_NAMES)
       return g_ov_browse;
+   if (idx == SET_BUBBLE)
+      return g_ov_browse && bubble_offered();
    if (idx == SET_RA_ACCOUNT || idx == SET_RA_HARDCORE)
       return g_ov_browse;
    if (idx == SET_RA_INDIC)
@@ -2916,7 +2932,7 @@ static int set_row_shown(int idx)
              (g_pgame.console == FE_CONSOLE_GB || g_pgame.console == FE_CONSOLE_GBC);
    if (idx == SET_CAMERA)
       return !g_ov_browse && g_pgame.on && fe_host_gbcam_present();
-   if (idx == SET_EXPORT)
+   if (idx == SET_EXPORT || idx == SET_IMPORT)
       return !g_ov_browse && g_pgame.on;
    if (idx >= SET_HDR_THIS && idx <= SET_SUN)
    {
@@ -2995,6 +3011,8 @@ static int set_row_enabled(int idx)
       return pcfg_wide_modes(pcfg_display_console()) > 0 && g_pcfg.wide;
    if (idx == SET_COVERPIC)
       return g_cover_row != 0;      /* a game is highlighted in the list */
+   if (idx == SET_BUBBLE)
+      return g_bubble_row != 0;
 #endif
    if (idx == SET_LINKMODE)
       return linkmode_row_enabled();
@@ -3798,6 +3816,7 @@ static void settings_adjust(int id, int dir)
       ui_host_sync_ra_set(!ui_host_sync_ra_on());
       break;
    case SET_COVERPIC:
+   case SET_BUBBLE:
       /* not a value: X opens the page (screen_settings) */
       return;
    case SET_NAMES:
@@ -3978,8 +3997,16 @@ static void settings_adjust(int id, int dir)
       g_pcfg.contrast = !g_pcfg.contrast;
       ui_host_look_changed();
       break;
+   case SET_CURVE:
+      g_pcfg.curve = (g_pcfg.curve + 11 + (dir < 0 ? -1 : 1)) % 11;
+      pcfg_display_commit();
+      ui_host_look_changed();
+      break;
    case SET_OVERLAY:
-      ui_host_overlay_set(!ui_host_overlay_on());
+      ui_host_overlay_step(dir < 0 ? -1 : 1);
+      break;
+   case SET_BEZELFIT:
+      ui_host_bezel_fit_set(!ui_host_bezel_fit());
       break;
    case SET_NESWIDE:
       g_pcfg.nes_wide = (g_pcfg.nes_wide + 3 + (dir < 0 ? -1 : 1)) % 3;
@@ -4040,6 +4067,9 @@ static void settings_adjust(int id, int dir)
    case SET_EXPORT:
       /* LEFT / RIGHT choose where; X exports (screen_settings) */
       g_export_dest = !g_export_dest;
+      return;
+   case SET_IMPORT:
+      /* not a value: X imports (screen_settings) */
       return;
    case SET_SHOTDIR:
       /* not a value: X opens the keyboard (screen_settings) */
@@ -4369,6 +4399,7 @@ static const char *set_help(int id)
    case SET_EXPORT:   return g_export_dest
                              ? tr("settings.help.x_a_plain_sav_beside_the_game")
                              : tr("settings.help.x_a_copy_retroarch_can_use");
+   case SET_IMPORT:   return tr("settings.help.import_save");
    case SET_CAMERA:   return g_pgame.camera == PCFG_CAM_FILE
                              ? tr("settings.help.what_the_camera_sees_camera_png")
                              : g_pgame.camera == PCFG_CAM_BACK
@@ -4381,10 +4412,11 @@ static const char *set_help(int id)
 ;
    case SET_WSPAL:    return tr("settings.help.black_and_white_games_grey_or")
 ;
-   case SET_OVERLAY:  return ui_host_overlay_on()
+   case SET_CURVE:    return tr("settings.help.crt_curve");
+   case SET_OVERLAY:  return ui_host_overlay_has_files()
                              ? tr("settings.help.your_picture_from_overlays_over_the")
-                             : tr("settings.help.put_a_png_in_ux0_data")
-;
+                             : tr("settings.help.put_a_png_in_ux0_data");
+   case SET_BEZELFIT: return tr("settings.help.bezel_fit");
    case SET_SHOTDIR:  return tr("settings.help.x_type_a_folder_ux0_pictures")
 ;
    case SET_BLEND:    return g_pcfg.ghost
@@ -4551,6 +4583,7 @@ static const char *set_help(int id)
 ;
    case SET_SORT:     return tr("settings.help.the_order_of_all_games_and")
 ;
+   case SET_BUBBLE:   return tr("settings.help.x_an_icon_for_the_game_picked");
    case SET_COVERPIC: return tr("settings.help.x_a_picture_of_your_own")
 ;
    case SET_FOLDERS:  return tr("settings.help.x_add_a_folder_ux0_roms")
@@ -4845,6 +4878,12 @@ static ui_action screen_settings_page(unsigned edges)
             g_cover_req = 1;      /* browser_settings opens it after this frame */
          edges &= ~PSP_CTRL_CROSS;
       }
+      if ((edges & PSP_CTRL_CROSS) && g_cursor == SET_BUBBLE)
+      {
+         if (g_bubble_row)
+            g_bubble_req = 1;
+         edges &= ~PSP_CTRL_CROSS;
+      }
       if ((edges & PSP_CTRL_CROSS) && g_cursor == SET_FOLDERS)
       {
          if (ui_text_open(TXT_FOLDER, tr("ui.game_folder_to_add_or_remove"),
@@ -4918,6 +4957,17 @@ static ui_action screen_settings_page(unsigned edges)
             osd_toast(tr("toast.the_save_could_not_be_exported"));
       }
       fe_evt("export_save_row dest=%d rc=%d where=%s", g_export_dest, rc, where);
+      edges &= ~PSP_CTRL_CROSS;
+   }
+   if ((edges & PSP_CTRL_CROSS) && g_cursor == SET_IMPORT)
+   {
+      char note[200];
+      int rc;
+      note[0] = '\0';
+      rc = ui_host_import_save(note, sizeof(note));
+      if (note[0])
+         osd_toast("%s", note);
+      fe_evt("import_save_row rc=%d", rc);
       edges &= ~PSP_CTRL_CROSS;
    }
    if ((edges & PSP_CTRL_CROSS) && g_cursor == SET_COVERS)
@@ -5202,10 +5252,12 @@ static ui_action screen_settings_page(unsigned edges)
       case SET_GRID:
       case SET_LCDGRID:
       case SET_CRT:
+      case SET_CURVE:
       {
          char v[8];
          const int n = i == SET_BLEND ? g_pcfg.ghost
                      : i == SET_GRID ? g_pcfg.scan
+                     : i == SET_CURVE ? g_pcfg.curve
                      : i == SET_CRT ? g_pcfg.crt : g_pcfg.grid;
          snprintf(v, sizeof(v), "%d", n);
          set_item(y, g_cursor == i, 1, tr(set_rows[i].label), n ? v : tr("settings.value.off"));
@@ -5254,6 +5306,9 @@ static ui_action screen_settings_page(unsigned edges)
          set_item(y, g_cursor == i, 1, tr(set_rows[i].label),
                   g_export_dest ? tr("settings.value.plain_sav") : tr("settings.value.for_retroarch"));
          break;
+      case SET_IMPORT:
+         set_item(y, g_cursor == i, 1, tr(set_rows[i].label), "");
+         break;
       case SET_ABOUT_UPDATE:
          set_item(y, g_cursor == i, 1, tr(set_rows[i].label),
                   g_pcfg.update_check ? tr("settings.value.daily") : tr("settings.value.off"));
@@ -5266,8 +5321,11 @@ static ui_action screen_settings_page(unsigned edges)
       {
          char v[64];
          const char *n = ui_host_overlay_name();
-         if (!ui_host_overlay_on())
+         const char *own = ui_host_overlay_choice();
+         if (!ui_host_overlay_on() || !strcmp(own, "off"))
             snprintf(v, sizeof(v), "%s", tr("settings.value.off"));
+         else if (own[0])
+            snprintf(v, sizeof(v), "%.48s", own);
          else if (n && n[0])
             snprintf(v, sizeof(v), tr("settings.value.on_2"), n);
          else
@@ -5275,6 +5333,10 @@ static ui_action screen_settings_page(unsigned edges)
          set_item(y, g_cursor == i, 1, tr(set_rows[i].label), v);
          break;
       }
+      case SET_BEZELFIT:
+         set_item(y, g_cursor == i, 1, tr(set_rows[i].label),
+                  ui_host_bezel_fit() ? tr("settings.value.on") : tr("settings.value.off"));
+         break;
       case SET_SHOTDIR:
       {
          const char *d = ui_host_shot_dir();
@@ -5488,6 +5550,12 @@ static ui_action screen_settings_page(unsigned edges)
                   g_cover_row == 1 ? tr("settings.value.automatic") : tr("settings.value.no_game"));
          set_row_trace(g_cursor == i, "cover", tr(set_rows[i].label));
          break;
+      case SET_BUBBLE:
+         set_item(y, g_cursor == i, g_bubble_row != 0, tr(set_rows[i].label),
+                  g_bubble_row == 2 ? tr("settings.value.added") :
+                  g_bubble_row == 1 ? tr("settings.value.none") : tr("settings.value.no_game"));
+         set_row_trace(g_cursor == i, "bubble", tr(set_rows[i].label));
+         break;
       case SET_FOLDERS:
       {
          char v[96];
@@ -5619,17 +5687,25 @@ static ui_action screen_settings_page(unsigned edges)
                 SET_VIEW_BOT - SET_VIEW_TOP,
                 set_row_bot(set_row_y(set_last_shown())) - SET_VIEW_TOP);
 #ifdef VITA
+   /* the bezel rows show it in small, on the half of the list away from
+    * the cursor */
+   if (g_cursor == SET_OVERLAY || g_cursor == SET_BEZELFIT)
+      ui_host_overlay_preview(240 - 80,
+                              set_row_y(g_cursor) - g_set_scroll <
+                                 (SET_VIEW_TOP + SET_VIEW_BOT) / 2
+                                 ? SET_VIEW_BOT - 94 : SET_VIEW_TOP + 3,
+                              160, 91);
    set_help_draw(set_help(g_cursor));
    footer(g_cursor == SET_LEVEL
           ? tr("hint.x_set_level_now_dpad_move")
           : g_cursor == SET_EXPORT
           ? tr("hint.x_export_dpad_move_choose_o")
           : g_cursor == SET_NAME || g_cursor == SET_CONTROLS ||
-            g_cursor == SET_BTNTEST
+            g_cursor == SET_BTNTEST || g_cursor == SET_IMPORT
           ? tr("hint.x_open_dpad_move_o_back")
           : g_cursor == SET_COVERS
           ? tr("hint.x_retry_missing_dpad_move_o")
-          : g_cursor == SET_COVERPIC
+          : g_cursor == SET_COVERPIC || g_cursor == SET_BUBBLE
           ? tr("hint.x_open_dpad_move_o_back")
           : g_cursor == SET_ABOUT_UPDATE
           ? tr("hint.x_check_now_dpad_change_o")
@@ -8916,11 +8992,14 @@ static int            g_find_n;
 #define BROWSER_TAB_BUTTON(k) (1u << (25 + (k)))
 #define BROWSER_TAB_BUTTONS   (BROWSER_TAB_BUTTON(0) | BROWSER_TAB_BUTTON(1) | \
                                BROWSER_TAB_BUTTON(2))
-/* Home: Start over -- play without continuing where the game was left. */
+/* Home: Title screen -- play without continuing where the game was left. */
 #define BROWSER_FRESH_BUTTON  (1u << 28)
 /* Home: the Cover button -- a picture of your own for the game
  * (vita/ui_vita_cover.h). */
 #define BROWSER_COVER_BUTTON  (1u << 29)
+/* Home: the house button -- the game's icon on the Vita's home screen
+ * (vita/ui_vita_bubble.h).  The PSP's screen-off key: a Vita has none. */
+#define BROWSER_BUBBLE_BUTTON (1u << 22)
 /* Home: the console picker (2.0, ui_vita_home.h).  The top bar shows only
  * the console in use, as a pill; TRIANGLE or a tap on it drops a list of
  * every console down from it.  BROWSER_CON_BUTTON is any touch on the pill,
@@ -9273,7 +9352,10 @@ static void favs_load(const char *rom_dir)
    g_favs_unread = 0;
    if (favs_path(rom_dir, path, sizeof(path)) == 0)
    {
-      if (sceIoGetstat(path, &st) < 0 &&
+      /* (only "no such file" means that: a card that does not answer has a
+       * list, which is then neither replaced here nor saved over) */
+      const unsigned absent = 0x80010002u;
+      if ((unsigned)sceIoGetstat(path, &st) == absent &&
           favs_side(path, ".old", side, sizeof(side)) == 0 &&
           sceIoGetstat(side, &st) >= 0)
          sceIoRename(side, path);
@@ -9286,6 +9368,8 @@ static void favs_load(const char *rom_dir)
          else if (len < 0)
             g_favs_unread = 1;
       }
+      else if ((unsigned)sceIoGetstat(path, &st) != absent)
+         g_favs_unread = 1;
    }
    fe_evt("favs_load n=%u bytes=%d", g_favs.n, len);
 }
@@ -14260,6 +14344,8 @@ static int snes_game_pick(char *path, size_t cap, char *title, size_t tcap)
 static void ui_cover_run(const char *rom_dir, int rom, int n_scan);
 static void ui_cover_inbox_scan(int n_scan);
 static int  ui_cover_row(int rom);
+static void ui_bubble_run(const char *rom_dir, int rom);
+static int  ui_bubble_row(const char *rom_dir, int rom);
 #endif
 static int browser_settings(void)
 {
@@ -14302,6 +14388,9 @@ static int browser_settings(void)
    g_cover_req = 0;
    g_cover_row = g_bpage.rom_dir && g_bpage.n > 0
                  ? ui_cover_row(view_rom(g_bpage.cur)) : 0;
+   g_bubble_req = 0;
+   g_bubble_row = g_bpage.rom_dir && g_bpage.n > 0
+                  ? ui_bubble_row(g_bpage.rom_dir, view_rom(g_bpage.cur)) : 0;
 #endif
    screen_to(SCR_SETTINGS);
    g_prev_pad = 0xFFFFFFFFu;      /* swallow the opening START */
@@ -14388,6 +14477,16 @@ static int browser_settings(void)
          g_cover_row = ui_cover_row(rom);
          screen_to(SCR_SETTINGS);
          g_cursor = SET_COVERPIC;
+         g_prev_pad = 0xFFFFFFFFu;  /* the O that left the page is spent */
+      }
+      if (g_bubble_req)
+      {
+         int rom = view_rom(g_bpage.cur);
+         g_bubble_req = 0;
+         ui_bubble_run(g_bpage.rom_dir, rom);
+         g_bubble_row = ui_bubble_row(g_bpage.rom_dir, rom);
+         screen_to(SCR_SETTINGS);
+         g_cursor = SET_BUBBLE;
          g_prev_pad = 0xFFFFFFFFu;  /* the O that left the page is spent */
       }
       if (g_share_req == 3)
@@ -14999,6 +15098,7 @@ static void browser_switch_apply(const char *rom_dir, int *n_scan, int *n,
 #include "ui_vita_browser.h"
 #include "ui_vita_home.h"
 #include "ui_vita_cover.h"
+#include "ui_vita_bubble.h"
 
 /* Detect external art changes (artfetch downloads/resyncs, custom cover picks,
  * inbox matches, or a changed data root) and invalidate the 4-dir cache. */
@@ -16072,10 +16172,38 @@ int ui_browser(const char *rom_dir, char *out, size_t out_sz,
          continue;
       }
       edges &= ~BROWSER_COVER_BUTTON;
-      /* Start over: the same launch, without continuing. */
+      if ((edges & BROWSER_BUBBLE_BUTTON) && n > 0 && !g_browser_state_open)
+      {
+         ui_bubble_enter(rom_dir, rom);
+         edges = 0;
+         idle = 0;
+         tch_reset();
+         tch_scroll_stop(&g_br_ts);
+         continue;
+      }
+      edges &= ~BROWSER_BUBBLE_BUTTON;
+      /* Title screen: the same launch, without continuing.  The game then
+       * takes a new Continue point over the old one, so a thumb that slipped
+       * off Left or Right must not do it: Up is asked for twice. */
       if ((edges & BROWSER_FRESH_BUTTON) && n > 0 && g_ui_home &&
           !g_browser_state_open && home_has_resume(rom))
-         edges |= PSP_CTRL_CROSS;
+      {
+         static unsigned armed;
+         static int armed_rom;
+         const unsigned now = pspcompat_time_us();
+         if (armed && armed_rom == rom && now - armed < 3000000u)
+         {
+            armed = 0;
+            edges |= PSP_CTRL_CROSS;
+         }
+         else
+         {
+            armed = now ? now : 1;
+            armed_rom = rom;
+            osd_toast(tr("toast.press_up_again_to_start_at"));
+            edges &= ~BROWSER_FRESH_BUTTON;
+         }
+      }
       else
          edges &= ~BROWSER_FRESH_BUTTON;
 #endif
@@ -16097,8 +16225,8 @@ int ui_browser(const char *rom_dir, char *out, size_t out_sz,
          if (pcfg_remember_rom(g_roms[rom].name) != 0)
             fe_log("Could not remember last ROM: %s", g_roms[rom].name);
 #ifdef VITA
-         /* Home: Continue goes back to where the game was left; Start over
-          * (BROWSER_FRESH_BUTTON) plays from the battery save. */
+         /* Home: Continue goes back to where the game was left; Title
+          * screen (BROWSER_FRESH_BUTTON) plays from the battery save. */
          if (g_ui_home && !(edges & BROWSER_FRESH_BUTTON) &&
              home_has_resume(rom))
          {

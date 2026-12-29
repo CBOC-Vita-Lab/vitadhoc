@@ -128,7 +128,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.bad("a GET with a body")
         m = re.fullmatch(r"/v1/rooms(?:/([A-Za-z0-9]{1,8})(?:/(join|poll|relay|endpoint|close))?)?", u.path)
         if u.path == "/v1/info" and method == "GET":
-            return self.send_json(200, {"service": "vitadhoc", "min": "2.0.0", "latest": "2.0.4", "relay": True, "busy": False, "roomTtlSec": 600})
+            return self.send_json(200, {"service": "vitadhoc", "min": "2.0.0", "latest": "2.0.5", "relay": True, "busy": False, "roomTtlSec": 600})
         if not m:
             return self.send_json(404, err_body(404, "not_found", {}))
         code, sub = m.group(1), m.group(2)

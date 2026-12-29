@@ -1,6 +1,7 @@
 /* Serialize actual memory state, mutate protocol fields, validate and consume. */
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "../../gba_memory.c"
 #include "../../savestate.c"
@@ -59,6 +60,27 @@ static void valid_eeprom_phases(void)
   }
   puts("EEPROM: writer/validator/restore at every real serial read/write phase PASS");
 }
+#ifndef EXPECT_UNSAFE
+/* A load brings REG_WAITCNT back without its write handler: the wait states
+ * must be the loaded game's, not those of the game that was running. */
+static void waitstates_follow_load(void)
+{
+  u8 seq, nseq;
+  make_state();
+  write_ioreg(REG_WAITCNT, 0x4317);            /* what most games set */
+  reload_timing_info();
+  seq = ws_cyc_seq[8][1]; nseq = ws_cyc_nseq[8][0];
+  capture();
+  write_ioreg(REG_WAITCNT, 0);
+  reload_timing_info();
+  assert(ws_cyc_nseq[8][0] != nseq);
+  assert(memory_read_savestate(st));
+  assert(read_ioreg(REG_WAITCNT) == 0x4317);
+  if (ws_cyc_seq[8][1] != seq || ws_cyc_nseq[8][0] != nseq)
+  { puts("wait states after a load: FAIL"); exit(1); }
+  puts("wait states after a load PASS");
+}
+#endif
 int main(int argc, char **argv)
 {
   unsigned i;
@@ -90,6 +112,7 @@ int main(int argc, char **argv)
   }
 #ifndef EXPECT_UNSAFE
   valid_eeprom_phases();
+  waitstates_follow_load();
   make_state();
   {
     u8 *io = (u8 *)bson_find_key(bson_find_key(st, "memory"), "ioregs") + 5;

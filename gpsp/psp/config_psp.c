@@ -1095,6 +1095,8 @@ static void pdisp_clamp(pcfg_display *d)
          d->grid = PCFG_GRID_DEF;
       if (d->crt < 0 || d->crt > 10)
          d->crt = PCFG_CRT_DEF;
+      if (d->curve < 0 || d->curve > 10)
+         d->curve = PCFG_CURVE_DEF;
       if (d->glow < 0 || d->glow > 10)
          d->glow = PCFG_GLOW_DEF;
       if (d->wide < 0 || d->wide >= pcfg_wide_modes(c))
@@ -1279,6 +1281,7 @@ static void pdisp_load(void)
       d->scan = (int)pdisp_get("scan", c, -1);
       d->grid = (int)pdisp_get("grid", c, -1);
       d->crt = (int)pdisp_get("crt", c, PCFG_CRT_DEF);
+      d->curve = (int)pdisp_get("curve", c, PCFG_CURVE_DEF);
       pdisp_migrate_filter(d);
       d->glow = (int)pdisp_get("glow", c, -1);
       pdisp_migrate_glow(d);
@@ -1337,6 +1340,7 @@ void pcfg_display_select(int console)
    g_pcfg.scan       = d->scan;
    g_pcfg.grid       = d->grid;
    g_pcfg.crt        = d->crt;
+   g_pcfg.curve      = d->curve;
    g_pcfg.glow       = d->glow;
    g_pcfg.wide       = d->wide;
    g_pcfg.wide_fill  = d->wide_fill;
@@ -1358,6 +1362,7 @@ void pcfg_display_commit(void)
    d->scan       = g_pcfg.scan;
    d->grid       = g_pcfg.grid;
    d->crt        = g_pcfg.crt;
+   d->curve      = g_pcfg.curve;
    d->glow       = g_pcfg.glow;
    d->wide       = g_pcfg.wide;
    d->wide_fill  = g_pcfg.wide_fill;
@@ -1388,6 +1393,7 @@ static int pdisp_write(int c)
    rc |= pdisp_set("scan", c, d->scan);
    rc |= pdisp_set("grid", c, d->grid);
    rc |= pdisp_set("crt", c, d->crt);
+   rc |= pdisp_set("curve", c, d->curve);
 #else
    rc |= pdisp_set("ambient", c, d->ambient);
 #endif
@@ -1464,10 +1470,11 @@ int pcfg_display_save(void)
 #ifdef VITA
 /* ---- PER-GAME SETTINGS (config_psp.h) ------------------------------------- */
 
-#define PGAME_DISP_KEYS 14
+#define PGAME_DISP_KEYS 15
 static const char *const pgame_disp_keys[PGAME_DISP_KEYS] = {
    "scale", "filter", "ambient", "gb_palette", "quality", "color", "ghost",
-   "wide", "wide_fill", "sgb_border", "scan", "grid", "glow", "crt" };
+   "wide", "wide_fill", "sgb_border", "scan", "grid", "glow", "crt",
+   "curve" };
 
 static int *pgame_disp_field(pcfg_display *d, int i)
 {
@@ -1486,7 +1493,8 @@ static int *pgame_disp_field(pcfg_display *d, int i)
       case 10: return &d->scan;
       case 11: return &d->grid;
       case 12: return &d->glow;
-      default: return &d->crt;
+      case 13: return &d->crt;
+      default: return &d->curve;
    }
 }
 

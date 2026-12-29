@@ -1958,7 +1958,8 @@ u32 execute_store_cpsr_body()
   generate_load_reg(a0, REG_SAVE3);                                           \
   generate_add_imm(a0, (bit_count[reg_list] * 4));                            \
   generate_load_reg(a1, REG_LR);                                              \
-  generate_function_call(execute_store_aligned_u32)                           \
+  generate_store_reg_i32(pc + 2, REG_PC);                                     \
+  generate_function_call(execute_store_u32)                                   \
 
 #define thumb_block_memory_load()                                             \
   generate_load_pc(a1, pc);                                                   \
@@ -2350,6 +2351,19 @@ static void function_cc execute_swi(u32 pc)
   generate_branch_patch_conditional(jmpinst, translation_ptr);                \
   generate_store_reg_i32(0xe3a02004, REG_BUS_VALUE);                          \
 }
+
+/* Processes an event if it is time for it, and goes on (cpu_threaded.c). */
+#define generate_event_check(type)                                            \
+{                                                                             \
+  u8 *event_checked;                                                          \
+  generate_cycle_update();                                                    \
+  x86_emit_test_reg_reg(reg_cycles, reg_cycles);                              \
+  x86_emit_j_offset(x86_condition_code_ns, 10);                               \
+  x86_emit_mov_reg_imm(eax, pc);                                              \
+  generate_function_call(x86_update_gba);                                     \
+  x86_emit_jmp_filler(event_checked);                                         \
+  generate_branch_patch_unconditional(event_checked, translation_ptr);        \
+}                                                                             \
 
 #define generate_translation_gate(type)                                       \
   generate_load_pc(a0, pc);                                                   \

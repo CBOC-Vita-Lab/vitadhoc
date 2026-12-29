@@ -198,6 +198,9 @@ public:
 	pk::MenuEvent menu_update(const pk::MenuInput &in);
 	void menu_prepare(pk::Gfx *g) { menu_.prepare_textures(g); }
 	void menu_draw(pk::Gfx *g, pk::Text *t) { menu_.draw(g, t); }
+	/* Picture > Bezel: moves when the choice or "Fit picture to bezel" changed */
+	unsigned bezel_serial() const { return bezel_serial_; }
+	bool bezel_row_selected() const { return menu_.page() == pk::Menu::PAGE_PICTURE && (menu_.cursor_row_id() == ROW_BEZEL || menu_.cursor_row_id() == ROW_BEZELFIT); }
 	void menu_drawn();      /* the menu's first frame is on screen: now the battery RAM may be written */
 	pk::Menu &menu() { return menu_; }
 	void cheat_entered(bool ok, const std::string &code, const std::string &name);
@@ -249,7 +252,7 @@ public:
 	bool steady_pacing() const { return steady_; }
 	/* "Smooth hand-over" (Speed page, default on): pictures are drawn and presented by their own thread through
 	 * playerkit's mailbox (pipe.h) so the game never waits for the picture. Ignored while the platform has no such thread. */
-	enum { ROW_HANDOFF = pk::ROW_HOST_BASE + 40, ROW_PALSPEED = pk::ROW_HOST_BASE + 41, ROW_LOOK = pk::ROW_HOST_BASE + 42, ROW_QUICK = pk::ROW_HOST_BASE + 43 };
+	enum { ROW_HANDOFF = pk::ROW_HOST_BASE + 40, ROW_PALSPEED = pk::ROW_HOST_BASE + 41, ROW_LOOK = pk::ROW_HOST_BASE + 42, ROW_QUICK = pk::ROW_HOST_BASE + 43, ROW_BEZEL = pk::ROW_HOST_BASE + 50, ROW_BEZELFIT = pk::ROW_HOST_BASE + 51 };
 	/* "PAL games speed" (Speed page, key pal_speed in player.ini): false = true 50 Hz (default: 5 frames in 6 refreshes), true = Fast 60 Hz
 	 * (one frame per refresh, the game and its sound run 20 % fast, as before 1.4). Read by the platform each pass. */
 	bool pal_fast() const { return pal_mode_ == 1; }
@@ -324,6 +327,10 @@ private:
 	Writer writer_;
 	pk::LaunchRequest req_;
 	bool have_launch_ = false;
+	void bezel_rows();
+	void bezel_choose(int row, int v);
+	std::vector<std::string> bezel_files_;
+	unsigned bezel_serial_ = 0;
 	std::string root_, snes_dir_, game_, rom_, srm_;
 	int system_lang_ = 1;
 	pk::UiPrefs ui_;               /* display.ini: Screen, Text size, High contrast */

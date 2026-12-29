@@ -154,6 +154,7 @@ menu.auto_adapts_to_keep_60_fps	Auto si adatta per tenere 60 fps; leviga quando 
 menu.back	Indietro
 menu.back_to_the_game	Torna al gioco
 menu.back_to_the_game_list	Tornare all'elenco giochi?
+menu.bends_the_picture_like_a_crt_tube	Curva l'immagine come un tubo CRT, con angoli scuri arrotondati. 1 è lieve, 10 forte.
 menu.bigger_text_in_the_menus_of	Testo più grande nei menu dell'app e dei player.
 menu.bilinear	Bilineare
 menu.brighter_text_and_clearer_edges_in	Testo più luminoso e bordi più nitidi nei menu dell'app e dei player.
@@ -179,6 +180,7 @@ menu.controls_reset_to_the_defaults	Comandi riportati ai predefiniti
 menu.controls_save_failed	Impossibile salvare i comandi: %s
 menu.could_not_change_slot_lock	Impossibile cambiare il blocco dello slot
 menu.could_not_save_the_state_the	Impossibile salvare lo stato: il gioco non è stato catturato
+menu.crt_curve	Curvatura CRT
 menu.crt_mask	Maschera CRT
 menu.customised	Personalizzato
 menu.d_pad	Croce direzionale
@@ -420,6 +422,8 @@ patch.the_patched_rom_does_not_match	La ROM con patch non corrisponde al checksu
 patch.the_patched_rom_would_be_too	La ROM con patch sarebbe troppo grande
 patch.this_patch_was_made_for_a	Questa patch è per un'altra ROM
 player.a_name_for_it_you_can	Un nome (puoi lasciarlo vuoto)
+player.a_png_in_overlays_drawn_over	Una cornice da overlays/ sul gioco. Auto usa il PNG col nome del gioco o della console.
+player.bezel	Cornice
 player.brought_in_the_newer_retroarch_save	Importato il salvataggio RetroArch più recente
 player.cancel_hint	%s: annulla
 player.cheat_added	Trucco aggiunto e attivo: %s
@@ -437,6 +441,7 @@ player.could_not_save_the_screen_settings	Impossibile salvare le impostazioni de
 player.draws_each_picture_on_its_own	Disegna ogni immagine su un thread proprio, così le opzioni grafiche pesanti non rallentano il gioco. Metti off se l'immagine dà problemi.
 player.european_games_run_at_50_hz	I giochi europei girano a 50 Hz. 50 Hz fluido li fa girare alla velocità reale e uniforma l'immagine: un aggiornamento su sei mostra un misto di due frame. 50 Hz reale mostra di nuovo un frame su sei; 60 Hz rapido li fa andare il 20 % più veloci, come su uno schermo a 60 Hz.
 player.fast_60_hz	60 Hz rapido
+player.fit_picture_to_bezel	Adatta immagine alla cornice
 player.game_not_started_err	Impossibile avviare questo gioco: %s
 player.moved_old_states	Spostati %d vecchi stati nei nuovi slot
 player.moved_one_old_state	Spostato %d vecchio stato nei nuovi slot
@@ -476,6 +481,7 @@ player.true_50_hz	50 Hz reale
 player.two_player_game	Partita a due
 player.unknown_error	errore sconosciuto
 player.video_filter	Filtro video
+player.when_a_bezel_has_a_see	Cornice con finestra trasparente: l'immagine si adatta al suo interno.
 player.when_a_scene_is_too_heavy	Se una scena è troppo pesante per ogni frame, si mostra un frame su due, regolare. Il gioco mantiene la piena velocità.
 ra.achievement	Obiettivo: %s (%u)
 ra.achievements_sent	Obiettivi inviati

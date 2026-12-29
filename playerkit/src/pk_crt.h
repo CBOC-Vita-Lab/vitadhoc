@@ -41,11 +41,18 @@ public:
 		}
 	}
 	/* Call prepare() BEFORE opening a GXM scene on Vita so OOM or state changes never call tex_create / sceGxmFinish inside BeginScene..EndScene. */
-	void draw(Gfx *g, int strength, float dx, float dy, float dw, float dh, int src_w)
+	/* curve: the frame the picture is bent in (pk_curve.h), or null: flat. The columns stay straight; the outline bends. */
+	void draw(Gfx *g, int strength, float dx, float dy, float dw, float dh, int src_w, const pkc_frame *curve = 0)
 	{
 		if (!g || strength <= 0 || src_w <= 0 || dw < 1 || dh < 1 || !tex_) return;
 		const int w = (int) (dw + 0.5f) < 1 ? 1 : (int) (dw + 0.5f);
 		if (g != gfx_ || w != dw_ || src_w != sw_ || strength != lvl_) return;
+		if (curve && curve->level > 0) {
+			static pkc_part kept;
+			const pkc_part *p = pkc_kept(&kept, 1, curve, dx, dy, dx + dw, dy + dh, 0, 0, (float) dw_, 1, 1);
+			g->tex_mesh_mul(tex_, p->v, p->n);
+			return;
+		}
 		g->tex_draw_mul(tex_, 0, 0, (float) dw_, 1, dx, dy, dw, dh);
 	}
 	void release() { if (tex_ && gfx_) gfx_->tex_free(tex_); tex_ = 0; gfx_ = 0; dw_ = sw_ = lvl_ = 0; }

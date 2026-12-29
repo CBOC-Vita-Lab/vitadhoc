@@ -779,7 +779,7 @@ def t_ff(S):
     # Settings > Fast-forward, in game: Settings opens on Screen size
     # (Display); Fast-forward is the first Gameplay row, twelve DOWN (2.0: CRT mask and Screen joined Display).
     # RIGHT: 3x -> 3x with sound, saved.
-    pick = menu_pick(4, wait=100) + set_down(12)
+    pick = menu_pick(4, wait=100) + set_down(14)
     r = S.run("ff_row", pick + "+10:shot=row.png\n+4:right\n"
               "+10:shot=row_sound.png\n+4:circle\n+10:circle\n+30:quit\n",
               autoboot="gbadhoc-test.gba")
@@ -977,7 +977,7 @@ def t_sensors(S):
     # the game's file keeps it.
     r = run("level", "gbadhoc-tilt.gba",
             "1:motion=0.0/0.0/0\n100:motion=0.3/0.6/0\n" +
-            menu_pick(4, wait=60) + set_down(27) + "+10:shot=level_row.png\n"
+            menu_pick(4, wait=60) + set_down(29) + "+10:shot=level_row.png\n"
             "+4:cross\n+20:up\n+20:shot=rows.png\n+4:circle\n+10:circle\n"
             "+120:shot=level.png\n+10:quit\n")
     S.picture(r, "rows.png")
@@ -1091,7 +1091,7 @@ def t_game_look(S):
     # Settings opens on Screen size; THIS GAME's Display settings is 23 DOWN; CROSS gives the game its own look.  Then TRIANGLE (the
     # size preset) makes it stretch: the game's file, not config.ini.
     r = S.run("game_look_on", menu_pick(4, wait=60) +
-              set_down(23) + "+10:shot=row.png\n+4:cross\n"
+              set_down(25) + "+10:shot=row.png\n+4:cross\n"
               "+10:shot=row_own.png\n+4:circle\n+10:circle\n+40:triangle\n"
               "+60:shot=stretch.png\n+10:quit\n",
               autoboot="gbadhoc-test.gba", config=cfg)
@@ -1115,7 +1115,7 @@ def t_game_look(S):
     # Next time it starts in its own look; turning it off brings the
     # console's back, and the next start is the console's.
     r = S.run("game_look_off", menu_pick(4, wait=60) +
-              set_down(23) + "+4:cross\n+4:circle\n+10:circle\n+30:quit\n",
+              set_down(25) + "+4:cross\n+4:circle\n+10:circle\n+30:quit\n",
               autoboot="gbadhoc-test.gba", config=cfg,
               extra={"games/gbadhoc-test.gba.ini":
                      "override = 1\nscale = 2\nquality = 1\nfilter = 4\n"})
@@ -1222,8 +1222,8 @@ def t_recent(S):
 def t_resume(S):
     """Where you left off (main_vita.c resume_*, state_slots.h): leaving a
     game keeps its moment (Game.rsm); the Home page then offers Continue,
-    which puts the game back there, and Start over (UP), which plays from the
-    battery save.  An in-game save makes a new point half a second later, so
+    which puts the game back there, and Title screen (UP twice), which plays
+    from the battery save.  An in-game save makes a new point half a second later, so
     a console closed from LiveArea (no notice) continues after it."""
     home = {"ui_home": 1, "last_rom": "gbadhoc-test.gba"}
     rsm = lambda r: os.path.join(r.root, "states", "gba", bkt("gbadhoc-test"), "gbadhoc-test.rsm")
@@ -1263,7 +1263,12 @@ def t_resume(S):
     S.check(f_left <= f_back <= f_left + 150,
             "the game goes on from where it was left: its frame %d, %d when "
             "it was last seen" % (f_back, f_left))
-    r = again("resume_fresh", "60:up\n+20:shot=fresh.png\n+10:quit\n")
+    r = again("resume_slip", "60:up\n+40:shot=asked.png\n+200:up\n+20:quit\n")
+    S.clean(r)
+    S.picture(r, "asked.png")
+    S.check(not r.has(r"^EVT ui_browser_pick") and os.path.exists(rsm(r)),
+            "a slip onto UP starts nothing: it is asked for twice within 3 s")
+    r = again("resume_fresh", "60:up\n+20:up\n+20:shot=fresh.png\n+10:quit\n")
     S.clean(r)
     f_fresh = frame_of(r.shot("fresh.png"))
     S.check(r.has(r"^EVT ui_browser_pick rom=gbadhoc-test.gba$") and
@@ -1331,7 +1336,7 @@ def t_patch(S):
     shutil.copytree(root, os.path.join(out, "root"))
     for f in glob.glob(os.path.join(out, "root", "log", "*")):
         os.remove(f)
-    r = S.run("patch_again", "100:shot=home.png\n+10:up\n+60:quit\n", prepared=True)
+    r = S.run("patch_again", "100:shot=home.png\n+10:up\n+10:up\n+60:quit\n", prepared=True)
     S.clean(r)
     S.picture(r, "home.png")
     S.check(r.has(r"^EVT rom_patch .* rc=1 .* cached=1"), "made once, reused after")
@@ -1522,7 +1527,7 @@ def t_gb_type(S):
             "no override: the cartridge header decides (a Game Boy)")
     # three presses: Game Boy, Game Boy Color, back to Auto
     # (24 DOWN: the Quick response and Game Boy core rows come before the game's own Game Boy type for a Game Boy game)
-    steps = menu_pick(4, wait=60) + set_down(24) + "+10:shot=row.png\n"
+    steps = menu_pick(4, wait=60) + set_down(26) + "+10:shot=row.png\n"
     r = S.run("gb_type_row", steps + "+6:cross\n+30:quit\n", autoboot="gbsave.gb",
               extra={"gb_override.txt": keep})
     S.clean(r)
@@ -1868,7 +1873,7 @@ def t_smc(S):
         return
     names = ["ARM STR over ARM code", "Thumb STRH over Thumb code",
              "STRB over an immediate", "STM, last word on code",
-             "STM, first word on code: stale until the next code write",
+             "STM, first word on code",
              "DMA3 over code", "store rewrites the next instruction",
              "store rewrites a later instruction of its block",
              "linked successor rewritten", "predecessor rewritten",
@@ -1877,7 +1882,17 @@ def t_smc(S):
              "decompress-and-run, 300 rounds", "IWRAM mirror", "EWRAM mirror",
              "code patching its own immediate, 2000 times",
              "ARM and Thumb code at one address", "chain of 20 linked blocks",
-             "IWRAM block across the end of the region (mirror)"]
+             "IWRAM block across the end of the region (mirror)",
+             "EWRAM overlay at 0x02F3xxxx calls IWRAM with a Thumb BL",
+             "EWRAM code sees the pc of the mirror it runs at",
+             "IWRAM code sees the pc of the mirror it runs at",
+             "a write through any EWRAM mirror reaches the code of all",
+             "a write through any IWRAM mirror reaches the code of all",
+             "from the last EWRAM mirror on into IWRAM",
+             "an 8-word STM over code, hit by any of its words",
+             "PUSH and STMDB with lr over code",
+             "EWRAM block across the end of the region, flushed by a write elsewhere",
+             "a patched routine with sound samples behind it"]
     extra = {"roms/gbadhoc-smc.gba": open(rom, "rb").read()}
     runs = {}
     for mode in ("0", "1"):
@@ -1896,7 +1911,7 @@ def t_smc(S):
             continue
         for n, name in enumerate(names):
             seen = int.from_bytes(sav[0x40 + 4 * n:0x44 + 4 * n], "little")
-            if S.interp and ("stale until" in name or "rewrites the next" in name or "rewrites a later" in name) and sav[0x08 + n] != 1:
+            if S.interp and ("rewrites the next" in name or "rewrites a later" in name) and sav[0x08 + n] != 1:
                 # the interpreter has no cached translation or 3-stage pipeline prefetch
                 S.note("smc_partial=%s: %s: the interpreter runs the new code at once "
                        "(saw %d, result %d)" % (mode, name, seen, sav[0x08 + n]))
@@ -1923,6 +1938,28 @@ def t_smc(S):
         S.check(runs["0"][1] == runs["1"][1], "the sound is the same with smc_partial off and on")
         S.check(runs["0"][2] == runs["1"][2], "the picture is the same with smc_partial off and on")
         S.check(runs["0"][3] == runs["1"][3], "the battery RAM is the same with smc_partial off and on")
+
+
+def t_stuck(S):
+    """A game that stops (testrom/stuck.c; gpsp/stuck.c): interrupts off for
+    good with the vertical blank pending.  Three seconds later the log has one
+    report of the machine, and only one."""
+    rom = os.path.join(HERE, "testrom", "gbadhoc-stuck.gba")
+    if not os.path.exists(rom):
+        S.note("no testrom/gbadhoc-stuck.gba (make -C testrom stuck): skipped")
+        return
+    extra = {"roms/gbadhoc-stuck.gba": open(rom, "rb").read()}
+    r = S.run("stuck", "600:quit\n", autoboot="gbadhoc-stuck.gba", extra=extra)
+    S.clean(r)
+    e = r.evt("gba_stuck")
+    S.check(len(e) == 1 and e[0].get("why") == "irq_blocked",
+            "one report, interrupts blocked (%s)" % [d.get("why") for d in e])
+    if e:
+        S.check(e[0].get("ie") == "0001" and e[0].get("ime") == "0" and
+                int(e[0].get("frame", "0")) >= 60 + 180,
+                "it has the machine's state, after three seconds (%s)" % e[0]["_"])
+    for part in ("regs", "dma", "sound") + (() if S.interp else ("jit", "trail")):
+        S.check(len(r.evt("gba_stuck_" + part)) == 1, "its %s line" % part)
 
 
 def t_objprio(S):
@@ -3251,6 +3288,45 @@ def t_home(S):
             "RIGHT moves the focus along the row")
 
 
+def t_home_covers(S):
+    """Covers already on the card are there while the row moves (#18): a
+    library of 200 games with thumbnails, the focused tile and those beside
+    it have their pictures 8 frames after each step, and at the next start."""
+    px = struct.pack("<H", 31 | 31 << 11) * (160 * 200)          # magenta
+    thumb = b"565R" + struct.pack("<HHH", 160, 200, 160) + bytes(6) + px
+    extra = {}
+    for i in range(200):
+        extra["roms/c%03d.gba" % i] = bytes(512)
+        extra["cache/boxart/c%03d.t2.565" % i] = thumb
+    script, taps = "90:shot=rest.png\n", 12
+    for i in range(taps):
+        script += "%d:right\n%d:shot=t%02d.png\n" % (100 + 9 * i, 108 + 9 * i, i)
+    r = S.run("home_covers", script + "+170:quit\n",
+              config={"ui_home": 1, "last_rom": "c000.gba"}, extra=extra)
+    S.clean(r)
+
+    def covers(name):
+        im, n, run = r.shot(name), 0, 0
+        for x in range(im.width + 1):
+            p = im.getpixel((x, 152)) if x < im.width else (0, 0, 0)
+            if p[0] > 200 and p[1] < 80 and p[2] > 200:
+                run += 1
+            else:
+                n, run = n + (run > 20), 0
+        return n
+
+    S.check(covers("rest.png") >= 5, "the row at rest has its covers (%d)" %
+            covers("rest.png"))
+    seen = [covers("t%02d.png" % i) for i in range(taps)]
+    S.check(min(seen) >= 4, "covers 8 frames after each step (%s)" % seen)
+    S.check(os.path.exists(os.path.join(r.root, "cache", "home_tiles.bin")),
+            "the screen at rest is remembered for the next start")
+    r = S.run("home_covers", "6:shot=warm.png\n+10:quit\n", prepared=True)
+    S.clean(r)
+    S.check(covers("warm.png") >= 5, "the next start shows them at once (%d)" %
+            covers("warm.png"))
+
+
 PICKER_ROMS = {"roms/a.sfc": b"x" * 300, "roms/b.nes": b"x" * 300, "roms/c.nes": b"y" * 300,
                "roms/d.ws": b"z" * 300, "roms/g1.gb": b"a" * 300, "roms/g2.gb": b"b" * 300}
 # the picker's geometry on the 960 x 544 screen: the pill, and the centre of row i
@@ -3842,6 +3918,18 @@ def t_favs_recover(S):
     S.check(os.path.exists(fav) and open(fav).read() == "" and
             not os.path.exists(fav + ".old") and not os.path.exists(fav + ".tmp"),
             "the saved list is favourites.txt alone")
+    # a list the card will not give (here a link to itself: not opened, and
+    # not "no such file") is not an empty list: starring must not save over it
+    out = os.path.join(S.outdir, "favs_unread")
+    shutil.rmtree(out, ignore_errors=True)
+    S.make_root(os.path.join(out, "root"), {"ui_home": 1, "last_rom": "gbadhoc-test.gba"}, None, None,
+                {"roms/favourites.txt.old": "older.gba\n"})
+    fav = os.path.join(out, "root", "roms", "favourites.txt")
+    os.symlink(fav, fav)
+    r = S.run("favs_unread", "60:square\n+80:quit\n", prepared=True)
+    S.clean(r, allow=r"favs_save")
+    S.check(os.path.islink(fav) and os.path.exists(fav + ".old"),
+            "a list that could not be read is left alone")
 
 
 def t_art_requeue(S):
@@ -4589,20 +4677,30 @@ def t_art_progress(S):
         r = S.run("art_progress", script, config=cfg, extra=extra,
                   vita_ini={"art_url": "http://127.0.0.1:%d" % srv.server_port,
                             "art_titles": 0})
+        S.clean(r)
+        busy = S.picture(r, "busy.png")
+        S.picture(r, "game.png")
+        ready = S.picture(r, "ready.png")
+        first = r
+        if r.has(r'^EVT art_fetch failed name="gbadhoc-test"'):
+            # the machine needed more than the app's own 15 s to reach
+            # game.png: that cover is a failed download, not asked for again
+            # within 30 s of the wall's clock.  The next start must fetch it.
+            S.note("the held cover ran into the app's 15 s limit: looked at after a new start")
+            shutil.copy(os.path.join(r.out, "busy.png"), os.path.join(r.out, "busy1.png"))
+            r = S.run("art_progress", "300:shot=ready.png\n+10:quit\n", prepared=True)
+            S.clean(r)
+            ready = S.picture(r, "ready.png")
     finally:
         stop.set()
         srv.shutdown()
         srv.server_close()
         serving.join()
-    S.clean(r)
-    busy = S.picture(r, "busy.png")
-    S.picture(r, "game.png")
-    ready = S.picture(r, "ready.png")
     S.check(bool(requests) and requests[0]["before_busy"] and
             all(row.get("response_after_game") for row in requests),
             "Play runs while the first cover response is still held (%s)" % requests)
-    S.check(bool(r.evt("ui_browser_pick")) and bool(r.evt("rom_loaded")) and
-            r.shot_evt("game.png") is not None,
+    S.check(bool(first.evt("ui_browser_pick")) and bool(first.evt("rom_loaded")) and
+            first.shot_evt("game.png") is not None,
             "controller Play reaches an emulated game, not a cover-loading gate")
     if idle and busy:
         S.check(worst_diff(idle, busy, (500, 60, 920, 100)) > 40,
@@ -5090,7 +5188,7 @@ def t_fullspeed(S):
                 under=int(au[-1].get("under", 0)) if au else -1)
     # ---- the row: Keep full speed is 16 DOWN from Screen size; CROSS turns
     # it off, and config.ini keeps that
-    script = menu_pick(4, wait=100) + set_down(16) + "+10:shot=row.png\n" \
+    script = menu_pick(4, wait=100) + set_down(18) + "+10:shot=row.png\n" \
         "+4:cross\n+10:shot=row_off.png\n+4:circle\n+10:circle\n+30:quit\n"
     r = S.run("fullspeed_row", script, autoboot="gbadhoc-test.gba")
     S.clean(r)
@@ -6593,7 +6691,7 @@ def t_save_clock(S):
     # 5. The rows: Save type and Clock (RTC) sit at the top of THIS GAME,
     #    21 DOWN from Screen size.  X steps a value.
     r = S.run("save_type_rows", menu_pick(4, wait=60) +
-              set_down(21) + "+10:shot=rows.png\n"
+              set_down(23) + "+10:shot=rows.png\n"
               "+4:cross\n+4:cross\n+8:down\n+4:cross\n+10:circle\n"
               "+10:circle\n+30:quit\n", autoboot="gbadhoc-test.gba")
     S.clean(r)
@@ -6612,6 +6710,181 @@ def t_save_clock(S):
     S.check(r.has(r"^EVT game_settings_clock save_type=2 rtc=1") and
             r.has(r"^EVT save_type detected=flash64"),
             "the next start uses them")
+
+
+# Settings > LIBRARY > Home screen icon: the first row of the section, one above Game names.
+BUBBLE_ROW = "60:start\n+30:up\n" + "+8:up\n" * 8
+
+
+def t_bubble(S):
+    """A game's own icon on the Vita's home screen (GitHub #14, bubble_app.h):
+    the page adds it (package and request on the card, bubble.bin started), the
+    real installer code runs over a pretend system, the app says how it went;
+    a tap on the icon starts its game (Continue when there is a point to
+    continue from; a Super NES game through snes.bin), finds a game that moved,
+    and offers to remove the icon of one that is gone; a start back from
+    another program never plays the icon's game again."""
+    vita = os.path.join(HERE, "..")
+    out = os.path.join(S.outdir, "bubble")
+    shutil.rmtree(out, ignore_errors=True)
+    root, apps, app = (os.path.join(out, d) for d in ("root", "apps", "app"))
+    for d in (os.path.join(apps, "GBAD00001"), os.path.join(app, "bubble")):
+        os.makedirs(d)
+    open(os.path.join(apps, "GBAD00001", "eboot.bin"), "wb").write(b"x")
+    open(os.path.join(app, "bubble", "launcher.bin"), "wb").write(b"SCE\0launcher")
+    for f in os.listdir(os.path.join(vita, "assets")):
+        os.symlink(os.path.abspath(os.path.join(vita, "assets", f)), os.path.join(app, f))
+    inst = os.path.join(out, "fake_installer")
+    subprocess.run(["gcc", "-I", vita, "-I", os.path.join(vita, "third_party", "stb"), "-o", inst] +
+                   [os.path.join(vita, f) for f in ("tests/bubble/fake_installer.c", "bubble/install_core.c",
+                    "bubble/head_bin.c", "bubble_pkg.c", "third_party/stb/stb_impl_vita.c")] + ["-lm", "-w"], check=True)
+    env = {"GBADHOC_FAKE_APPS": apps, "GBADHOC_EXEC_LEAVES": "bubble.bin"}
+    jp = "\u30bc\u30eb\u30c0 & 100% (Japan)"
+    S.make_root(root, {"ui_home": 1}, None, None,
+                {"boxart/gbadhoc-test.png": cover_png((300, 420), (200, 60, 30)), "roms/%s.sfc" % jp: bytes(0x8000)})
+
+    def run(name, script, args=(), e=env):
+        for f in glob.glob(os.path.join(out, "*.png")):
+            os.remove(f)
+        r = S.run("bubble", script, prepared=True, args=("--app", app) + tuple(args), env=e)
+        for f in glob.glob(os.path.join(out, "*.png")):
+            shutil.copy(f, os.path.join(S.outdir, "bubble_%s_%s" % (name, os.path.basename(f))))
+        return r
+
+    def left(r):
+        return r.rc == 0 and "host: exec bubble.bin" in r.err
+
+    # add, from Settings
+    r = run("add", BUBBLE_ROW + "+10:shot=row.png\n+4:cross\n+10:shot=page.png\n+4:cross\n+60:quit\n")
+    S.check(left(r) and r.has(r"^EVT bubble_add rc=0 icons=1"), "X on the page ends in bubble.bin (%s)" % r.err[-120:])
+    S.check(r.has(r"^EVT ui_screen name=bubble from=browser has=0 icons=0 art=\d+x\d+"), "the page shows the cover")
+    pkg = os.path.join(root, "bubble", "pkg")
+    icon = Image.open(os.path.join(pkg, "sce_sys", "icon0.png"))
+    S.check(icon.size == (128, 128) and icon.mode == "P" and near(icon.convert("RGB").getpixel((64, 64)), (200, 60, 30), 12),
+            "the icon is the cover")
+    S.check(subprocess.run([inst, root, apps]).returncode == 0 and os.path.exists(os.path.join(apps, "VADH00001", "vitadhoc.txt")),
+            "the installer takes the package")
+    # back: said once, and the launch URI of long ago is not played
+    r = run("back", "30:shot=toast.png\n" + "+30:start\n+30:up\n" + "+8:up\n" * 8 + "+10:shot=row.png\n+4:cross\n+10:shot=page.png\n"
+            "+4:circle\n+10:circle\n+30:quit\n", ("--from-bubble", "--launch-param", "bubble:VADH00001"))
+    S.clean(r)
+    S.check(r.has(r"^EVT bubble_back action=add id=VADH00001 rc=0 step=done"), "the answer is read")
+    S.check(not r.has(r"^EVT launch"), "a start from another program plays nothing by itself")
+    S.check(r.has(r"^EVT ui_screen name=bubble from=browser has=1"), "the page knows it is there")
+    S.check(not os.path.exists(pkg) and not os.path.exists(os.path.join(root, "launch", "bubble.ini")), "nothing left on the card")
+
+    # tapped
+    tap = ("--launch-param", "bubble:VADH00001")
+    r = run("tap", "400:quit\n", tap)
+    S.clean(r)
+    S.check(r.has(r"^EVT launch rom=.*gbadhoc-test\.gba console=GBA slot=0") and not r.has(r"^EVT ui_browser "), "the icon starts its game")
+    r = run("tap2", "200:quit\n", tap)
+    S.clean(r)
+    S.check(r.has(r"^EVT launch rom=.*gbadhoc-test\.gba console=GBA slot=100"), "and goes on where it was left")
+
+    # a Super NES game with a Japanese name
+    ini = os.path.join(root, "config.ini")
+    text = re.sub(r"(?m)^console *=.*\n", "", open(ini).read())
+    open(ini, "w").write(text + "console = 3\n")
+    r = run("snes_add", BUBBLE_ROW + "+4:cross\n+10:shot=page.png\n+4:cross\n+60:quit\n")
+    S.check(left(r) and r.has(r"^EVT bubble_add rc=0 icons=2"), "a Super NES game too (%s)" % r.err[-120:])
+    S.check(subprocess.run([inst, root, apps]).returncode == 0, "installed")
+    note = open(os.path.join(apps, "VADH00002", "vitadhoc.txt"), encoding="utf-8").read()
+    S.check("%s.sfc\n" % jp in note and "title=\u30bc\u30eb\u30c0 & 100%" in note, "its name and path as they are")
+    r = run("snes_tap", "40:cross\n+60:quit\n", ("--launch-param", "bubble:VADH00002"))
+    S.check(r.has(r"^EVT snes_launch rom=.*%s\.sfc" % re.escape(jp)), "the icon starts snes.bin with it")
+
+    # the list was lost: the launcher's own note is enough
+    os.remove(os.path.join(root, "bubbles.txt"))
+    os.makedirs(os.path.join(root, "launch"), exist_ok=True)
+    shutil.copy(os.path.join(apps, "VADH00001", "vitadhoc.txt"), os.path.join(root, "launch", "bubble.txt"))
+    r = run("lost_list", "200:quit\n", tap)
+    S.check(r.has(r"^EVT launch rom=.*gbadhoc-test\.gba"), "a lost list does not matter")
+
+    # moved
+    os.makedirs(os.path.join(root, "roms", "Moved", "Here"))
+    os.rename(os.path.join(root, "roms", "gbadhoc-test.gba"), os.path.join(root, "roms", "Moved", "Here", "gbadhoc-test.gba"))
+    r = run("moved", "200:quit\n", tap)
+    S.clean(r)
+    S.check(r.has(r"^EVT bubble_moved id=VADH00001 rc=0") and r.has(r"^EVT launch rom=.*/Moved/Here/gbadhoc-test\.gba"), "a game that moved is found")
+
+    # gone: keep, then remove
+    os.remove(os.path.join(root, "roms", "Moved", "Here", "gbadhoc-test.gba"))
+    r = run("keep", "60:shot=lost.png\n+10:circle\n+60:quit\n", tap)
+    S.clean(r)
+    S.check(r.has(r"^EVT bubble_lost title=") and r.has(r"^EVT ui_browser ") and "host: exec" not in r.err, "O keeps the icon and shows the list")
+    r = run("remove", "60:cross\n+60:quit\n", tap)
+    S.check(left(r) and subprocess.run([inst, root, apps]).returncode == 0 and not os.path.exists(os.path.join(apps, "VADH00001")), "X takes it away")
+    r = run("removed", "30:shot=toast.png\n+10:quit\n", ("--from-bubble",) + tap)
+    S.clean(r)
+    S.check(r.has(r"^EVT bubble_back action=remove id=VADH00001 rc=0"), "and says so")
+    S.check(os.path.exists(os.path.join(apps, "GBAD00001", "eboot.bin")) and os.path.exists(os.path.join(apps, "VADH00002")), "nothing else is touched")
+
+    # it did not work: the installer refused; the program was never let in
+    shutil.copy(OWN_GBA, os.path.join(root, "roms", "gbadhoc-test.gba"))
+    script = "60:start\n+30:up\n" + "+8:up\n" * 8 + "+4:cross\n+10:cross\n+60:quit\n"
+    S.make_root(root, {"ui_home": 1}, None, None, {})
+    r = run("again", script)
+    S.check(left(r) and subprocess.run([inst, root, apps, "refuse"]).returncode != 0, "refused by the system")
+    r = run("refused", "60:shot=notice.png\n+10:cross\n+60:quit\n", ("--from-bubble",))
+    S.check(r.has(r"^EVT bubble_back action=add .*rc=-1 step=promote code=80101234") and r.has(r'^EVT notice title="The icon could not be added"'), "a page says what the system said")
+    r = run("never", script)
+    r = run("never_back", "60:shot=notice.png\n+10:cross\n+60:quit\n")
+    S.check(r.has(r"^EVT bubble_back action=add .*step=nostart") and r.has(r'^EVT notice title="The icon could not be added" l1="The installer was not allowed'), "a page says which setting it needs")
+    r = run("noexec", script, e={"GBADHOC_FAKE_APPS": apps})
+    S.check(r.has(r"^EVT bubble_go failed") and r.rc == 0 and not os.path.exists(os.path.join(root, "launch", "bubble.ini")), "a program that does not start leaves no request behind")
+    r = run("off", script)
+    S.check(left(r) and subprocess.run([inst, root, apps, "off"]).returncode != 0, "Enable Unsafe Homebrew off: the program runs without its permissions")
+    r = run("off_back", "60:shot=notice.png\n+10:cross\n+60:quit\n", ("--from-bubble",))
+    S.check(r.has(r"^EVT bubble_back action=add .*step=unsafe") and r.has(r'^EVT notice title="The icon could not be added" l1="Turn on Enable Unsafe Homebrew'), "a page names the switch")
+
+    # the dry run (bubble_app.h): what the console does, here only when asked
+    dry = dict(env, GBADHOC_DRY_RUN="1")
+    note = os.path.join(root, "bubble", "check.txt")
+    page = BUBBLE_ROW + "+10:shot=row.png\n+4:cross\n+10:shot=page.png\n+4:circle\n+10:circle\n+30:shot=home.png\n+10:quit\n"
+
+    def state():
+        return dict(l.split("=", 1) for l in open(note).read().splitlines()) if os.path.exists(note) else {}
+
+    def offered(r):
+        return r.has(r"^EVT bubble_check state=\S+ code=\S+ offered=1") and r.has(r"^EVT ui_screen name=bubble ")
+
+    def hidden(r):
+        return r.has(r"^EVT bubble_check state=\S+ code=\S+ offered=0") and not r.has(r"^EVT ui_screen name=bubble ")
+
+    r = run("dry_none", page, e=dry)
+    S.clean(r)
+    S.check(hidden(r) and r.has(r"^EVT bubble_check state=left_out") and not state(), "a package without bubble.bin: no row")
+    open(os.path.join(app, "bubble.bin"), "wb").write(b"SCE\0bubble")
+    r = run("dry_param", "200:quit\n", ("--launch-param", "gbadhoc-test.gba"), e=dry)
+    S.clean(r)
+    S.check(r.has(r"^EVT launch rom=.*gbadhoc-test\.gba") and not state(), "a launcher's game goes first")
+    for f in glob.glob(os.path.join(root, "log", "*")):
+        os.remove(f)                # the dry run comes before the log: an old one would be read here
+    r = run("dry_first", page, e=dry)
+    S.check(left(r) and "bubble.bin --check" in r.err and state().get("state") == "trying" and not r.has(r"^EVT ui_"), "the first plain start tries it")
+    S.check(subprocess.run([inst, root, apps]).returncode == 0 and state().get("state") == "ok", "it answers")
+    r = run("dry_back", page, ("--from-bubble",), e=dry)
+    S.clean(r)
+    S.check(offered(r), "and the row is there")
+    r = run("dry_later", page, e=dry)
+    S.check(offered(r) and not left(r), "at every start after that, with no second try")
+    os.remove(note)
+    r = run("dry_killed", page, e=dry)
+    S.check(left(r), "a console that closes the app over it")
+    for n in range(2):
+        r = run("dry_after%d" % n, page, e=dry)
+        S.clean(r)
+        S.check(hidden(r) and not left(r) and state().get("state") == "gone", "does so once: no row, no second try (%s)" % state())
+    os.remove(note)
+    r = run("dry_refused", page, e={"GBADHOC_FAKE_APPS": apps, "GBADHOC_DRY_RUN": "1"})
+    S.clean(r)
+    S.check(hidden(r) and state().get("state") == "refused" and state().get("code") == "0xffffffff", "a console that says no: the same start goes on, no row (%s)" % state())
+    os.remove(note)
+    r = run("dry_off", page, e=dry)
+    S.check(left(r) and subprocess.run([inst, root, apps, "off"]).returncode == 0 and state().get("state") == "off", "the switch is off")
+    r = run("dry_off_back", page, ("--from-bubble",), e=dry)
+    S.check(offered(r), "the row is there, for its page can say which switch")
 
 
 def t_launch_param(S):
@@ -6927,6 +7200,58 @@ def t_overlay(S):
                     "%s: no overlay" % name)
 
 
+def t_bezel_curve(S):
+    """A bezel with a see-through window: the picture is sized into it, the
+    menu's choice is kept per console; the CRT curve bends the picture and
+    rounds its corners, inside the same rectangle."""
+    import io
+    def png(size, hole, colour):
+        im = Image.new("RGBA", size, colour)
+        if hole:
+            im.paste(Image.new("RGBA", (hole[2], hole[3]), (0, 0, 0, 0)), hole[:2])
+        b = io.BytesIO(); im.save(b, "PNG"); return b.getvalue()
+    blue = (30, 60, 160, 255)
+    # any size: 1280x720 with a hole that is 640x432 at 160,56 on the screen
+    frame = png((1920, 1088), (320, 112, 1280, 864), blue)
+    run = lambda name, extra, config=None: S.run(
+        name, "150:shot=game.png\n+10:quit\n", autoboot="gbadhoc-test.gba",
+        extra=extra, config=config)
+    r = run("bezel_fit", {"overlays/tv.png": frame,
+                          "overlays/choice.ini": b"console.gba\ttv.png\n"})
+    S.clean(r)
+    S.check(r.has(r"^EVT overlay path=.*tv\.png w=1920 h=1088 window=160,56,640,432"),
+            "any size is made 960x544 and its window found")
+    a = r.shot("game.png").convert("RGB")
+    S.check(a.getpixel((100, 272)) == blue[:3] and a.getpixel((860, 272)) == blue[:3],
+            "the bezel is beside the window")
+    S.check(a.getpixel((480, 60)) != blue[:3], "the window is see-through")
+    r = run("bezel_nofit", {"overlays/tv.png": frame,
+                            "overlays/choice.ini": b"console.gba\ttv.png\nfit\t0\n"})
+    S.clean(r)
+    b = r.shot("game.png").convert("RGB")
+    S.check(a.crop((160, 56, 800, 488)).tobytes() != b.crop((160, 56, 800, 488)).tobytes(),
+            "Fit picture to bezel moves the picture")
+    r = run("curve_off", {})
+    S.clean(r)
+    off = r.shot("game.png").convert("RGB")
+    r = run("curve_on", {}, {"curve_gba": 8})
+    S.clean(r)
+    on = r.shot("game.png").convert("RGB")
+    box = off.getbbox()
+    S.check(on.getpixel((box[0] + 1, box[1] + 1)) == (0, 0, 0) and on.getbbox() is not None,
+            "the corner is cut")
+    ob = on.getbbox()
+    S.check(ob[0] >= box[0] and ob[1] >= box[1] and ob[2] <= box[2] and ob[3] <= box[3],
+            "nothing is drawn outside the flat picture's rectangle (%s in %s)" % (ob, box))
+    r = run("curve_all", {"overlays/gba.png": frame},
+            {"curve_gba": 6, "crt_gba": 6, "scan_gba": 4, "ambient_gba": 1,
+             "glow_gba": 5})
+    S.clean(r)
+    r = run("bezel_broken", {"overlays/gba.png": b"\x89PNG\r\n\x1a\nnot really"})
+    S.clean(r)
+    S.check(r.has(r"^EVT overlay refused "), "a broken PNG is refused and the game runs")
+
+
 def t_ten_slots(S):
     """Ten save-state slots: the page scrolls past the fifth, a state saved
     in slot 8 is Game.st7 with its pictures, and loads back."""
@@ -7111,7 +7436,8 @@ def t_display_rows(S):
     # browser Settings opens on Theme: 21 DOWN to Screen size (2.0 added Join online, the About row and Check for updates), 7 more to
     # Scanlines (Screen fill is skipped: Wide view is off here), LCD grid is the row below
     walk = "60:start\n" + "+8:down\n" * 28 + "+20:shot=grid.png\n"
-    r = S.run("display_rows", walk + "+4:right\n+10:down\n+4:right\n+8:right\n+10:down\n+4:right\n+4:right\n+4:right\n+10:down\n+10:shot=overlay.png\n"
+    r = S.run("display_rows", walk + "+4:right\n+10:down\n+4:right\n+8:right\n+10:down\n+4:right\n+4:right\n+4:right\n"
+              "+10:down\n+4:right\n+4:right\n+10:down\n+10:shot=overlay.png\n"
               "+4:cross\n+20:circle\n+30:quit\n")
     S.clean(r)
     look = r.evt("display_look")
@@ -7120,12 +7446,14 @@ def t_display_rows(S):
             (look[-1]["_"] if look else "-"))
     scr = r.evt("display_screen")
     S.check(scr and scr[-1]["crt"] == "3", "CRT mask 0 -> 3, the row below LCD grid (%s)" % (scr[-1]["_"] if scr else "-"))
-    S.check(r.has(r"^EVT overlays on=0 saved=1"), "Screen overlay on -> off")
-    ini = open(os.path.join(r.root, "vita.ini")).read()
-    S.check(re.search(r"^overlays = 0$", ini, re.M), "overlays kept in vita.ini (%r)" % ini)
+    S.check(r.has(r"^EVT overlays on=0 choice=console\.gba=off"),
+            "Screen overlay with no PNG: Auto -> Off")
+    ini = open(os.path.join(r.root, "overlays", "choice.ini")).read()
+    S.check("console.gba\toff\n" in ini, "the console's choice is kept (%r)" % ini)
     cfg = open(os.path.join(r.root, "config.ini")).read()
     S.check(re.search(r"^scan_gba = 1$", cfg, re.M) and re.search(r"^grid_gba = 2$", cfg, re.M) and
-            re.search(r"^crt_gba = 3$", cfg, re.M),
+            re.search(r"^crt_gba = 3$", cfg, re.M) and
+            re.search(r"^curve_gba = 2$", cfg, re.M),
             "scan_gba = 1, grid_gba = 2 and crt_gba = 3 are kept in config.ini")
     # Settings > Interface > Screenshot folder, typed on the keyboard
     shots = "/tmp/vad-shots-%d" % os.getpid()
@@ -7644,7 +7972,7 @@ def t_cpu_speed(S):
     good = bytes.fromhex("50535653" "30333030" "0b000000" "f4010000"
                          "de000000" "de000000" "a6000000")
     # the row, in game: CPU speed is 17 DOWN from Screen size
-    pick = menu_pick(4, wait=100) + set_down(17) + "+10:shot=row.png\n"
+    pick = menu_pick(4, wait=100) + set_down(19) + "+10:shot=row.png\n"
     quit_ = "+4:circle\n+10:circle\n+30:quit\n"
 
     made = []
@@ -7856,7 +8184,7 @@ def t_controls_defaults(S):
     # -- the three rows, at the end of Settings (UP from Theme passes High
     # contrast, Text size and the Library rows to Button mapping, then Button test, Rear touch panel, Tap screen for menu,
     # Screenshot button combo, Rewind with right stick, A and B buttons)
-    walk = ("60:start\n" + "+8:up\n" * 15 + "+10:shot=ab.png\n+4:right\n"
+    walk = ("60:start\n" + "+8:up\n" * 16 + "+10:shot=ab.png\n+4:right\n"
             "+10:shot=ab2.png\n+8:down\n+4:right\n+10:shot=stick.png\n"
             "+8:down\n+4:right\n+10:shot=combo.png\n"
             "+8:down\n+4:right\n+10:shot=tap.png\n+20:quit\n")
@@ -7876,7 +8204,7 @@ def t_controls_defaults(S):
     for n in ("ab.png", "ab2.png", "stick.png", "combo.png", "tap.png"):
         S.picture(r, n)
     # ...and the screenshot row switches it off again
-    r = S.run("controls_rows", "60:start\n" + "+8:up\n" * 13 +
+    r = S.run("controls_rows", "60:start\n" + "+8:up\n" * 14 +
               "+4:right\n+10:shot=off.png\n+20:quit\n", prepared=True)
     S.clean(r)
     S.check(r.has(r"^EVT screenshot_combo_setting on=0") and
@@ -8634,14 +8962,14 @@ def t_rear_touch(S):
     S.clean(r)
     S.check(len(r.evt("state_save")) >= 1, "a rear corner bound to Quick save saves the game")
     # the setting is kept by config.ini, only once chosen
-    r = S.run("rear_row", "60:start\n" + "+8:up\n" * 11 + "+10:right\n+10:shot=row.png\n+20:quit\n")
+    r = S.run("rear_row", "60:start\n" + "+8:up\n" * 12 + "+10:right\n+10:shot=row.png\n+20:quit\n")
     S.clean(r)
     ini = open(os.path.join(r.root, "config.ini")).read()
     S.check(r.has(r"^EVT rear_touch_setting on=1") and re.search(r"^rear_touch = 1$", ini, re.M),
             "Settings > Controls > Rear touch panel turns it on and config.ini keeps it (walk ended on %s)" % walked_to(r))
     S.picture(r, "row.png")
     # Button mapping (here from the game list) takes a corner as it takes a button, and names it
-    r = S.run("rear_capture", "60:start\n" + "+8:up\n" * 9 + "+10:cross\n+30:cross\n+20:rear=300/250:10\n+40:shot=bound.png\n"
+    r = S.run("rear_capture", "60:start\n" + "+8:up\n" * 10 + "+10:cross\n+30:cross\n+20:rear=300/250:10\n+40:shot=bound.png\n"
               "+10:circle\n+20:quit\n", config={"rear_touch": 1, "bind_quicksave": "REAR_BR+L"})
     S.clean(r)
     S.check(r.has(r"^EVT ctl_bind key=bind_a mask=0x10000 err=0 .*via=capture"),
@@ -8664,7 +8992,7 @@ def t_rear_touch(S):
 def t_button_test(S):
     """Settings > Controls > Button test (2.0): a page that shows every input; Start +
     Select held leaves it, no single button does."""
-    script = ("60:start\n" + "+8:up\n" * 10 + "+10:cross\n+20:shot=open.png\n"
+    script = ("60:start\n" + "+8:up\n" * 11 + "+10:cross\n+20:shot=open.png\n"
               "+4:cross:20\n+0:circle:20\n+0:l+r:20\n+0:triangle:20\n+0:start:40\n+0:select:40\n"
               "+30:touch=480/272:20\n+0:rear=300/250:20\n+0:shot=lit.png\n"
               "+40:shot=still.png\n"
@@ -8684,7 +9012,7 @@ def t_button_test(S):
     S.check(not r.evt("menu_open"), "no touch or button on the page opens the menu")
     # a console whose Start or Select is the worn button is not kept on the page: a finger held on the footer's
     # line for a second leaves too (a shorter touch there, or a long one anywhere else, does not)
-    r = S.run("button_test_touch", "60:start\n" + "+8:up\n" * 10 + "+10:cross\n+30:touch=480/272:90\n+100:touch=480/530:30\n"
+    r = S.run("button_test_touch", "60:start\n" + "+8:up\n" * 11 + "+10:cross\n+30:touch=480/272:90\n+100:touch=480/530:30\n"
               "+40:shot=stays.png\n+10:touch=480/530:90\n+30:shot=holding.png\n+80:shot=left.png\n+30:quit\n")
     S.clean(r)
     scr = [d["name"] for d in r.evt("ui_screen")]
@@ -9028,7 +9356,7 @@ def t_hand_set_rows(S):
               config={"quality_gba": 9})
     S.check(r.has(r"display_quality console=GBA quality=0"), "an unknown quality falls back to Auto")
     # Fourth core: 20 DOWN from Screen size (after Smooth hand-over)
-    script = (menu_pick(4, wait=100) + set_down(20) + "+10:shot=core4.png\n+8:right\n"
+    script = (menu_pick(4, wait=100) + set_down(22) + "+10:shot=core4.png\n+8:right\n"
               "+10:shot=core4_off.png\n+4:circle\n+10:circle\n+30:quit\n")
     r = S.run("hand_core4", script, autoboot="gbadhoc-test.gba")
     S.clean(r)
@@ -9050,7 +9378,7 @@ def t_handoff(S):
     for the same frame, in order, through a menu (a flush) and the Settings
     row turned off and on again in the middle; (3) the census line says it
     ran; (4) off in a local link."""
-    toggle = menu_pick(4, wait=30) + set_down(19) + "+10:shot=row.png\n+10:cross\n" + \
+    toggle = menu_pick(4, wait=30) + set_down(21) + "+10:shot=row.png\n+10:cross\n" + \
         "+6:circle\n+10:circle\n"
     script = ("100:right:40\n+30:shot=a.png\n+5:a:3\n+40:shot=b.png\n" + menu_pick(0, wait=20) +
               "+60:shot=c.png\n" + toggle + "+80:shot=d.png\n+5:b:10\n" + toggle +
@@ -9139,7 +9467,7 @@ def t_export_row(S):
     rom = "gbadhoc-test"
     ra = "retroarch/savefiles/%s.srm" % rom
     mine = bytes((i * 7 + 21) & 0xFF for i in range(32768))
-    row = menu_pick(4, wait=60) + set_down(25) + "+10:shot=row.png\n"
+    row = menu_pick(4, wait=60) + set_down(27) + "+10:shot=row.png\n"
     r = S.run("export_row_ra", "30:left:2\n" + row + "+10:cross\n+20:shot=toast.png\n+6:circle\n+10:circle\n+30:quit\n",
               autoboot=rom + ".gba", extra={"roms/%s.sav" % rom: mine,
                                             "retroarch/savefiles/Other Game.srm": b"\x01" * 64},
@@ -9159,6 +9487,46 @@ def t_export_row(S):
     S.check(not os.path.exists(os.path.join(r2.root, ra)), "...and nothing for RetroArch then")
 
 
+def t_import_row(S):
+    """Settings > This game > Import save from another emulator: X stages the
+    file waiting in import/ (X again takes that back); the next start puts it in
+    place after a backup, and Continue, a moment of the old save, is not loaded
+    over it."""
+    rom = "gbadhoc-test"
+    mine = bytes((i * 7 + 21) & 0xFF for i in range(131072))
+    other = bytes((i * 3 + 9) & 0xFF for i in range(131072))
+    row = menu_pick(4, wait=200) + set_down(28)
+    extra = {"roms/%s.sav" % rom: mine, "import/%s.sav" % rom: other}
+    home = {"ui_home": 1, "last_rom": rom + ".gba"}
+    rd = lambda r, rel: open(os.path.join(r.root, rel), "rb").read()
+    r = S.run("import_row", "60:cross\n" + row + "+10:shot=row.png\n+10:cross\n+20:shot=toast.png\n+6:circle\n+10:circle\n" +
+              QUIT_TO_LIST + "+150:shot=home.png\n+10:cross\n+200:shot=in.png\n+10:quit\n",
+              config=home, extra=extra, vita_ini={"sync_ra_saves": 0})
+    S.clean(r)
+    S.check(r.has(r"^EVT import_save_row rc=1"), "X stages the save in import/ (%s)" %
+            [l for l in r.log if "import" in l][:3])
+    S.check(r.has(r"^EVT resume_take why=leave size"), "leaving the game keeps where it was (the old save's)")
+    S.check(r.has(r"^EVT ui_browser_pick .*continue=1") and r.has(r"^EVT save_import_apply ok=1 had=1 ") and
+            r.has(r"^EVT session game=2 slot=0") and not r.has(r"^EVT state_load "),
+            "Continue starts from the imported save, not from the old save's moment")
+    S.check(rd(r, "roms/%s.sav" % rom) == other, "the imported save is the game's")
+    S.check(any(rd(r, "backups/" + f) == mine for f in os.listdir(os.path.join(r.root, "backups"))),
+            "the old one is in backups/")
+    S.check(os.path.exists(os.path.join(r.root, "states", "gba", bkt(rom), rom + ".rsm.pre-import")),
+            "the old Continue point is kept aside")
+    S.check(os.path.exists(os.path.join(r.root, "import", rom + ".sav.imported")) and
+            not os.listdir(os.path.join(r.root, "import", "pending")), "import/ is dealt with")
+    for shot in ("row.png", "toast.png", "in.png"):
+        S.picture(r, shot)
+    # X again: undone
+    r = S.run("import_row_undo", "60:cross\n" + row + "+10:cross\n+30:cross\n+20:shot=undone.png\n+6:circle\n+10:circle\n" +
+              QUIT_TO_LIST + "+150:cross\n+200:quit\n", config=home, extra=extra, vita_ini={"sync_ra_saves": 0})
+    S.clean(r)
+    S.check([e["rc"] for e in r.evt("import_save_row")] == ["1", "3"] and not r.has(r"^EVT save_import_apply ") and
+            rd(r, "roms/%s.sav" % rom) == mine and r.has(r"^EVT state_load .*via=continue rc=0"),
+            "X again takes it back: the save and Continue are as they were")
+
+
 def t_save_heal_nes_ws(S):
     """NES and WonderSwan saves go through the same safety as the others
     (save_sync.h): at the game's start a census line of their kind, a save the
@@ -9169,7 +9537,7 @@ def t_save_heal_nes_ws(S):
         stem = name.rsplit(".", 1)[0]
         mine = bytes((i * 5 + 3) & 0xFF for i in range(8192))
         # Export is after Display settings (a NES game's NTSC colours row, and a WonderSwan game's three rows) and the game's Rear touch panel (a NES game's Port 2 too)
-        row = menu_pick(4, wait=60) + set_down(26 if kind == "nes" else 28)
+        row = menu_pick(4, wait=60) + set_down(28 if kind == "nes" else 30)
         r = S.run("heal_" + kind, "30:left:2\n" + row + "+10:cross\n+20:circle\n+10:circle\n+30:quit\n",
                   autoboot=name, extra={"roms/" + name: rom, "roms/%s.srm" % stem: mine},
                   vita_ini={"sync_ra_saves": 0})
@@ -10492,9 +10860,9 @@ def t_gbcam(S):
     r = S.run("gbcam_plain", "30:quit\n", autoboot="plain.gb", extra={"roms/plain.gb": plain})
     S.clean(r)
     S.check(not r.has(r"^EVT camera_game"), "an ordinary cartridge starts no camera")
-    # 6. Settings > THIS GAME > Camera (26 rows up from Screen size, in a Camera game): Front, Back,
+    # 6. Settings > THIS GAME > Camera (27 rows up from Screen size, in a Camera game): Front, Back,
     # Picture file in turn, the game's file keeps it, and the picture follows at once
-    script = "1:camera=ramp\n" + menu_pick(4, wait=60) + set_up(26) + "+10:cross\n+10:cross\n+30:quit\n"
+    script = "1:camera=ramp\n" + menu_pick(4, wait=60) + set_up(27) + "+10:cross\n+10:cross\n+30:quit\n"
     r = S.run("gbcam_row", script, autoboot="cam.gb", extra={"roms/cam.gb": rom})
     S.clean(r)
     S.check([e["mode"] for e in r.evt("camera_setting")] == ["1", "2"],
@@ -10569,7 +10937,7 @@ def t_gbprinter(S):
                   rom=_gb_rom(prog, 0x00, 1, 0, {0x4000: open_stream}, title=b"PRINTTEST"))
     S.check(r.has(r"^EVT quick_response mode=on") and r.has(r"^EVT gb_printer strip=1 w=160 h=24") and
             len(files) == 1, "Quick response On: the open strip (160x24) is closed and saved (%d files)" % len(files))
-    r = S.run("gbprinter_row", menu_pick(4, wait=60) + set_up(25) + "+10:cross\n+30:quit\n",
+    r = S.run("gbprinter_row", menu_pick(4, wait=60) + set_up(26) + "+10:cross\n+30:quit\n",
               autoboot="prn.gb", extra={"roms/prn.gb": rom})
     S.clean(r)
     S.check([e["on"] for e in r.evt("printer_setting")] == ["0"] and
@@ -10583,7 +10951,7 @@ def t_gbprinter(S):
 TESTS = [("list", t_list), ("state_undo_lock", t_state_undo_lock), ("ra_indicators", t_ra_indicators), ("snes_library", t_snes_library), ("snes_two", t_snes_two), ("sega_two", t_sega_two), ("sega_library", t_sega_library), ("sega_exts", t_sega_exts), ("sega_session", t_sega_session), ("nes_library", t_nes_library),
          ("nes_boot", t_nes_boot), ("nes_pal", t_nes_pal), ("nes_wide", t_nes_wide), ("nes_soft_edge", t_nes_soft_edge), ("nes_rewind", t_nes_rewind), ("zapper", t_zapper), ("rear_touch", t_rear_touch), ("button_test", t_button_test), ("ws_boot", t_ws_boot), ("tap_menu", t_tap_menu), ("census", t_census), ("steady_input", t_steady_input), ("state_buckets", t_state_buckets), ("steady", t_steady), ("cheats_consoles", t_cheats_consoles), ("ws_more", t_ws_more), ("ws_library", t_ws_library), ("ws_private", t_ws_private), ("nes_states", t_nes_states), ("nes_continue", t_nes_continue), ("nes_more", t_nes_more), ("nes_direct", t_nes_direct), ("nes_cover", t_nes_cover),
          ("settings_labels", t_settings_labels), ("extra_roms", t_extra_roms),
-         ("home", t_home), ("picker", t_picker), ("old_states", t_old_states), ("find", t_find), ("collections", t_collections), ("library_cache", t_library_cache),
+         ("home", t_home), ("home_covers", t_home_covers), ("picker", t_picker), ("old_states", t_old_states), ("find", t_find), ("collections", t_collections), ("library_cache", t_library_cache),
          ("settings_order", t_settings_order), ("quality", t_quality),
          ("quality_preset", t_quality_preset), ("art_requeue", t_art_requeue),
          ("favs_recover", t_favs_recover), ("gb_save_soon", t_gb_save_soon),
@@ -10603,10 +10971,10 @@ TESTS = [("list", t_list), ("state_undo_lock", t_state_undo_lock), ("ra_indicato
          ("cheats", t_cheats), ("play", t_play), ("touch", t_touch), ("touch_feedback", t_touch_feedback),
          ("typing", t_typing), ("cheat_search", t_cheat_search), ("look", t_look), ("wide", t_wide),
          ("wide_auto", t_wide_auto), ("wide_top", t_wide_top),
-         ("switches", t_switches), ("bad", t_bad), ("worker", t_worker), ("cpufix", t_cpufix), ("biossound", t_biossound), ("chain", t_chain), ("objprio", t_objprio), ("objrand", t_objrand), ("smc", t_smc),
+         ("switches", t_switches), ("bad", t_bad), ("worker", t_worker), ("cpufix", t_cpufix), ("biossound", t_biossound), ("chain", t_chain), ("objprio", t_objprio), ("objrand", t_objrand), ("smc", t_smc), ("stuck", t_stuck),
          ("realtime", t_realtime),
          ("save_import", t_save_import), ("save_sync", t_save_sync), ("save_heal", t_save_heal), ("save_gb_keep", t_save_gb_keep), ("save_clock", t_save_clock), ("gb_type", t_gb_type), ("gb_core", t_gb_core), ("launch_param", t_launch_param),
-         ("folders_config", t_folders_config), ("shot_dir", t_shot_dir), ("zip", t_zip), ("archives", t_archives), ("folders_ui", t_folders_ui), ("overlay", t_overlay), ("ten_slots", t_ten_slots), ("sidecars", t_sidecars), ("display_rows", t_display_rows), ("screen_crt_text", t_screen_crt_text), ("text_large", t_text_large), ("language", t_language), ("cjk_text", t_cjk_text), ("cpu_speed", t_cpu_speed), ("handoff", t_handoff), ("hand_set_rows", t_hand_set_rows), ("look_gov", t_look_gov), ("export_row", t_export_row), ("save_heal_nes_ws", t_save_heal_nes_ws), ("snes_session", t_snes_session), ("savset", t_savset),
+         ("folders_config", t_folders_config), ("shot_dir", t_shot_dir), ("zip", t_zip), ("archives", t_archives), ("folders_ui", t_folders_ui), ("overlay", t_overlay), ("bezel_curve", t_bezel_curve), ("ten_slots", t_ten_slots), ("sidecars", t_sidecars), ("display_rows", t_display_rows), ("screen_crt_text", t_screen_crt_text), ("text_large", t_text_large), ("language", t_language), ("cjk_text", t_cjk_text), ("cpu_speed", t_cpu_speed), ("handoff", t_handoff), ("hand_set_rows", t_hand_set_rows), ("look_gov", t_look_gov), ("export_row", t_export_row), ("import_row", t_import_row), ("save_heal_nes_ws", t_save_heal_nes_ws), ("snes_session", t_snes_session), ("savset", t_savset), ("bubble", t_bubble),
          ("controls_defaults", t_controls_defaults),
          ("names_cjk", t_names_cjk),
          ("names_filename", t_names_filename), ("names_duplicate_subtitle", t_names_duplicate_subtitle),

@@ -446,9 +446,6 @@ static uint16_t g_c12_r[32], g_c12_g[64];                /* a channel as 0..4095
 /* The four ramps of one sub pixel (scale s, sub pixel sx, sy), per lane, in 1/256: what the shader computes from fract(texCoord * TextureSize). */
 struct SubRamp { int f45i[4], f45[4], f30[4], f60[4]; };
 static SubRamp g_ramps2[4], g_ramps3[9];
-#ifdef PK_SCALE_NEON
-static uint16x8_t g_rc2[4][16], g_rc3[9][16];
-#endif
 
 static void make_ramps(int s, SubRamp *out)
 {
@@ -474,22 +471,6 @@ static void xbr_tables_init()
 	for (int i = 0; i < 64; i++) { g_lq_g[i] = (uint16_t) (int) ((double) i / 63.0 * 28.176 * 64.0 + 0.5); g_c12_g[i] = (uint16_t) ((i * 4095 + 31) / 63); }
 	make_ramps(2, g_ramps2);
 	make_ramps(3, g_ramps3);
-#ifdef PK_SCALE_NEON
-	for (int k = 0; k < 4; k++)
-		for (int l = 0; l < 4; l++) {
-			g_rc2[k][l] = vdupq_n_u16((uint16_t) g_ramps2[k].f30[l]);
-			g_rc2[k][4 + l] = vdupq_n_u16((uint16_t) g_ramps2[k].f60[l]);
-			g_rc2[k][8 + l] = vdupq_n_u16((uint16_t) g_ramps2[k].f45[l]);
-			g_rc2[k][12 + l] = vdupq_n_u16((uint16_t) g_ramps2[k].f45i[l]);
-		}
-	for (int k = 0; k < 9; k++)
-		for (int l = 0; l < 4; l++) {
-			g_rc3[k][l] = vdupq_n_u16((uint16_t) g_ramps3[k].f30[l]);
-			g_rc3[k][4 + l] = vdupq_n_u16((uint16_t) g_ramps3[k].f60[l]);
-			g_rc3[k][8 + l] = vdupq_n_u16((uint16_t) g_ramps3[k].f45[l]);
-			g_rc3[k][12 + l] = vdupq_n_u16((uint16_t) g_ramps3[k].f45i[l]);
-		}
-#endif
 }
 
 static inline unsigned lumq(unsigned v) { return (unsigned) g_lq_r[(v >> 11) & 31] + g_lq_g[(v >> 5) & 63] + g_lq_b[v & 31]; }
@@ -718,7 +699,8 @@ static unsigned xbr_rows(const uint16_t *src, int w, int h, int spitch, uint16_t
  * that replaces a table: the luminance, the 565 to 12 bit expansion and the rounding back).
  *   luminance:  vqrdmulh of (channel << 4 or 5) by a 15 bit constant (the three tables are exactly that for every channel value)
  *   12 bit:     red/blue 132 i + ((13 i + 50) >> 7), green 65 i
- *   rounding:   green (8 c + 4) * 63 as vqrdmulh; red/blue ((31 c + 2048) * 4097) >> 24 */
+ *   rounding:   green (8 c + 4) * 63 as vqrdmulh; red/blue vqdmulh(8 c, 3969), then a rounding shift by 7
+ *   blends:     a weight is a few quarters (or 3/8) that follow from nested decisions, so it is a sum of masks: see xsub */
 
 static inline uint16x8_t lum8(uint16x8_t v)
 {
@@ -728,7 +710,7 @@ static inline uint16x8_t lum8(uint16x8_t v)
 	return vreinterpretq_u16_s16(vaddq_s16(vaddq_s16(vqrdmulhq_n_s16(r, 30341), vqrdmulhq_n_s16(g, 29310)), vqrdmulhq_n_s16(b, 23134)));
 }
 
-struct XM { uint16x8_t edr, edl, edu, edi, px, any; };
+struct XM { uint16x8_t edr, edl, edu, edi, px; };      /* edl and edu imply edr, edr implies edi (so edi is "any") */
 
 static inline XM xdec8_rot(
 	uint16x8_t irlv0, uint16x8_t K, uint16x8_t BIAS,
@@ -758,7 +740,6 @@ static inline XM xdec8_rot(
 	m.edl = vandq_u16(vandq_u16(vcgeq_u16(dhc, vshlq_n_u16(dfg, 1)), irlv2l), m.edr);
 	m.edu = vandq_u16(vandq_u16(vcgeq_u16(dfg, vshlq_n_u16(dhc, 1)), irlv2u), m.edr);
 	m.px = px;
-	m.any = vorrq_u16(vorrq_u16(m.edr, m.edl), vorrq_u16(m.edu, m.edi));
 	return m;
 }
 
@@ -774,27 +755,29 @@ static inline C12 c12v(uint16x8_t v)
 	return c;
 }
 
-/* x + ((y - x) * m + 128) >> 8, which is (x * (256 - m) + y * m + 128) >> 8 for 0 <= m <= 256 (m = 0 gives x) */
-static inline int16x8_t mix16(int16x8_t x, int16x8_t y, int16x8_t m)
+/* x + (((y - x) * m + 128) >> 8), which is (x * (256 - m) + y * m + 128) >> 8. The weight comes as nm = -128 m (0 .. -32768: 256 fits), so the
+ * product is (x - y) * nm, and the rounding doubling multiply is the same rounding: (2 * 128 d m + 2^15) >> 16. */
+static inline int16x8_t mix16(int16x8_t x, int16x8_t y, int16x8_t nm) { return vaddq_s16(x, vqrdmulhq_s16(vsubq_s16(x, y), nm)); }
+static inline C12 mix12(const C12 &x, const C12 &y, int16x8_t nm)
 {
-	const int16x8_t d = vsubq_s16(y, x);
-	const int32x4_t lo = vmull_s16(vget_low_s16(d), vget_low_s16(m)), hi = vmull_s16(vget_high_s16(d), vget_high_s16(m));
-	return vaddq_s16(x, vcombine_s16(vrshrn_n_s32(lo, 8), vrshrn_n_s32(hi, 8)));
+	C12 c = { mix16(x.r, y.r, nm), mix16(x.g, y.g, nm), mix16(x.b, y.b, nm) };
+	return c;
 }
-static inline C12 mix12(const C12 &x, const C12 &y, int16x8_t m)
+/* the same for the weight 64 (a quarter) where `on`, 0 elsewhere */
+static inline int16x8_t quarter16(int16x8_t x, int16x8_t y, uint16x8_t on)
 {
-	C12 c = { mix16(x.r, y.r, m), mix16(x.g, y.g, m), mix16(x.b, y.b, m) };
+	return vrsraq_n_s16(x, vandq_s16(vsubq_s16(y, x), vreinterpretq_s16_u16(on)), 2);
+}
+static inline C12 quarter12(const C12 &x, const C12 &y, uint16x8_t on)
+{
+	C12 c = { quarter16(x.r, y.r, on), quarter16(x.g, y.g, on), quarter16(x.b, y.b, on) };
 	return c;
 }
 
-/* (c * 31 + 2047) / 4095 for c in 0..4095, in 16 bit lanes: floor((31 c + 2048) * 4097 / 2^24) */
+/* (c * 31 + 2047) / 4095 for c in 0..4095 */
 static inline uint16x8_t pack5(int16x8_t c)
 {
-	const uint16x8_t u = vreinterpretq_u16_s16(c);
-	const uint32x4_t k = vdupq_n_u32(2048);
-	const uint32x4_t xl = vmlal_n_u16(k, vget_low_u16(u), 31), xh = vmlal_n_u16(k, vget_high_u16(u), 31);
-	const uint32x4_t tl = vaddq_u32(vshlq_n_u32(xl, 12), xl), th = vaddq_u32(vshlq_n_u32(xh, 12), xh);
-	return vshrq_n_u16(vcombine_u16(vshrn_n_u32(tl, 16), vshrn_n_u32(th, 16)), 8);
+	return vreinterpretq_u16_s16(vrshrq_n_s16(vqdmulhq_n_s16(vshlq_n_s16(c, 3), 3969), 7));
 }
 /* (c * 63 + 2047) / 4095 */
 static inline uint16x8_t pack6(int16x8_t c)
@@ -803,7 +786,7 @@ static inline uint16x8_t pack6(int16x8_t c)
 }
 static inline uint16x8_t pack565(const C12 &c)
 {
-	return vorrq_u16(vorrq_u16(vshlq_n_u16(pack5(c.r), 11), vshlq_n_u16(pack6(c.g), 5)), pack5(c.b));
+	return vsliq_n_u16(vsliq_n_u16(pack5(c.b), pack6(c.g), 5), pack5(c.r), 11);
 }
 
 /* the colours of the output pixels of eight source pixels to memory: s rows of 8 * s pixels, `left` source pixels of them */
@@ -825,51 +808,52 @@ template <> inline void store_rows<3>(uint16_t *q, size_t dpitch, const uint16x8
 	}
 }
 
-/* Which lanes (rotations) have a non zero ramp at which sub pixel: a sub pixel lies next to one or two corners of the pixel, so most lanes
- * are dead there and their blends are the colour itself. Fixed by the geometry (the ramps' zeros), so the loops below unroll on it;
- * xbr_neon_selftest() checks this table against make_ramps(). Bit l = lane l; sub pixel k = sy * s + sx. */
-static constexpr int xlive(int s, int k)
+/* Where a sub pixel lies fixes its ramps (make_ramps()). A corner lies in the corner of one lane, M: there the weights are 64, 128, 192 (2x) or 96, 192,
+ * 256 (3x) for edi, edr, edl or edu, and the lanes next to M only reach it with a quarter (64): the one before with its edu, the one after with its
+ * edl. The middle of an edge (3x) lies between two lanes, P (64 for edr, 192 for edu) and the one after (64 for edr, 192 for edl). The centre of
+ * 3x is the colour itself. As the decisions are nested, a weight is a sum of their masks. xbr_neon_selftest() checks all of this against
+ * make_ramps(). Lane numbers wrap at 4; sub pixel k = sy * s + sx. */
+static constexpr int xcorner(int s, int k) { return s == 2 ? (k == 0 ? 2 : k == 1 ? 1 : k == 2 ? 3 : 0) : (k == 0 ? 2 : k == 2 ? 1 : k == 6 ? 3 : k == 8 ? 0 : -1); }
+static constexpr int xedge(int k) { return k == 1 ? 1 : k == 3 ? 2 : k == 5 ? 0 : 3; }
+
+/* -128 times the weight */
+template <int s> static inline int16x8_t w_corner(const XM &m)
 {
-	return s == 2 ? (k == 0 ? 0xE : k == 1 ? 0x7 : k == 2 ? 0xD : 0xB)
-	              : (k == 0 ? 0xE : k == 1 ? 0x6 : k == 2 ? 0x7 : k == 3 ? 0xC : k == 4 ? 0x0 : k == 5 ? 0x3 : k == 6 ? 0xD : k == 7 ? 0x9 : 0xB);
+	const uint16x8_t a = vaddq_u16(m.edi, m.edr), e = vorrq_u16(m.edl, m.edu);
+	if (s == 2) return vreinterpretq_s16_u16(vshlq_n_u16(vaddq_u16(a, e), 13));
+	return vreinterpretq_s16_u16(vshlq_n_u16(vaddq_u16(a, vshlq_n_u16(vaddq_u16(a, e), 1)), 12));
 }
+static inline int16x8_t w_edge(uint16x8_t edr, uint16x8_t near_) { return vreinterpretq_s16_u16(vshlq_n_u16(vaddq_u16(edr, vaddq_u16(near_, near_)), 13)); }
 
 struct XCtx {
 	const XM *m[4];
 	C12 cE, cd[4];
 	uint16x8_t E16;
-	const uint16x8_t (*rc)[16];
 };
 
+/* the colour of one sub pixel: the blends of lanes 0, 2 and of lanes 1, 3 (in that order), then the one farther from the colour itself (1, 3 on a tie) */
 template <int s, int k>
 static inline uint16x8_t xsub(const XCtx &c)
 {
-	enum { LV = xlive(s, k) };
-	int16x8_t mx[4] = { vdupq_n_s16(0), vdupq_n_s16(0), vdupq_n_s16(0), vdupq_n_s16(0) };
-	uint16x8_t any_mx = vdupq_n_u16(0);
-#define XLANE(l) if (LV >> l & 1) { \
-		const uint16x8_t v = vmaxq_u16(vmaxq_u16(vandq_u16(c.m[l]->edl, c.rc[k][l]), vandq_u16(c.m[l]->edu, c.rc[k][4 + l])), \
-		                               vmaxq_u16(vandq_u16(c.m[l]->edr, c.rc[k][8 + l]), vandq_u16(c.m[l]->edi, c.rc[k][12 + l]))); \
-		mx[l] = vreinterpretq_s16_u16(v); any_mx = vorrq_u16(any_mx, v); }
-	XLANE(0) XLANE(1) XLANE(2) XLANE(3)
-#undef XLANE
-	if (LV == 0) return c.E16;
-	const uint16x4_t z4 = vorr_u16(vget_low_u16(any_mx), vget_high_u16(any_mx));
+	enum { M = xcorner(s, k), CORNER = M >= 0, BEFORE = (M + 3) & 3, AFTER = (M + 1) & 3, P = CORNER ? 0 : xedge(k), N = (P + 1) & 3 };
+	if (s == 3 && k == 4) return c.E16;
+	const uint16x8_t any = CORNER ? vorrq_u16(c.m[M & 3]->edi, vorrq_u16(c.m[BEFORE]->edu, c.m[AFTER]->edl)) : vorrq_u16(c.m[P]->edr, c.m[N]->edr);
+	const uint16x4_t z4 = vorr_u16(vget_low_u16(any), vget_high_u16(any));
 	if (!vget_lane_u64(vreinterpret_u64_u16(z4), 0)) return c.E16;
-	const bool a0 = (LV & 5) != 0, a1 = (LV & 10) != 0;
-	C12 r1 = c.cE, r2 = c.cE;
-	if (LV & 1) r1 = mix12(r1, c.cd[0], mx[0]);
-	if (LV & 4) r1 = mix12(r1, c.cd[2], mx[2]);
-	if (LV & 2) r2 = mix12(r2, c.cd[1], mx[1]);
-	if (LV & 8) r2 = mix12(r2, c.cd[3], mx[3]);
-	C12 rr;
-	if (a0 && a1) {
-		const int16x8_t d1 = vaddq_s16(vaddq_s16(vabdq_s16(c.cE.r, r1.r), vabdq_s16(c.cE.g, r1.g)), vabdq_s16(c.cE.b, r1.b));
-		const int16x8_t d2 = vaddq_s16(vaddq_s16(vabdq_s16(c.cE.r, r2.r), vabdq_s16(c.cE.g, r2.g)), vabdq_s16(c.cE.b, r2.b));
-		const uint16x8_t t2 = vcgeq_s16(d2, d1);
-		rr.r = vbslq_s16(t2, r2.r, r1.r); rr.g = vbslq_s16(t2, r2.g, r1.g); rr.b = vbslq_s16(t2, r2.b, r1.b);
-	} else rr = a0 ? r1 : r2;       /* the other result is the colour itself: its distance 0 is never the larger unless equal */
-	return vbslq_u16(vtstq_u16(any_mx, any_mx), pack565(rr), c.E16);
+	C12 one, two;           /* one: lane M or P; two: the others */
+	if (CORNER) {
+		one = mix12(c.cE, c.cd[M & 3], w_corner<s>(*c.m[M & 3]));
+		if ((int) BEFORE < (int) AFTER) two = quarter12(quarter12(c.cE, c.cd[BEFORE], c.m[BEFORE]->edu), c.cd[AFTER], c.m[AFTER]->edl);
+		else two = quarter12(quarter12(c.cE, c.cd[AFTER], c.m[AFTER]->edl), c.cd[BEFORE], c.m[BEFORE]->edu);
+	} else {
+		one = mix12(c.cE, c.cd[P], w_edge(c.m[P]->edr, c.m[P]->edu));
+		two = mix12(c.cE, c.cd[N], w_edge(c.m[N]->edr, c.m[N]->edl));
+	}
+	const int16x8_t d1 = vaddq_s16(vaddq_s16(vabdq_s16(c.cE.r, one.r), vabdq_s16(c.cE.g, one.g)), vabdq_s16(c.cE.b, one.b));
+	const int16x8_t d2 = vaddq_s16(vaddq_s16(vabdq_s16(c.cE.r, two.r), vabdq_s16(c.cE.g, two.g)), vabdq_s16(c.cE.b, two.b));
+	const uint16x8_t t = ((CORNER ? M : P) & 1) ? vcgtq_s16(d2, d1) : vcgeq_s16(d2, d1);
+	C12 rr = { vbslq_s16(t, two.r, one.r), vbslq_s16(t, two.g, one.g), vbslq_s16(t, two.b, one.b) };
+	return pack565(rr);     /* where no lane reaches the sub pixel this is the colour itself, there and back */
 }
 template <int s, int k> struct XFill { static inline void go(const XCtx &c, uint16x8_t *res) { res[k] = xsub<s, k>(c); XFill<s, k + 1>::go(c, res); } };
 template <> struct XFill<2, 4> { static inline void go(const XCtx &, uint16x8_t *) {} };
@@ -881,7 +865,6 @@ template <int s>
 static unsigned xbr_rows_neon(const uint16_t *src, int w, int h, int spitch, uint16_t *dst, int dpitch, int y0, int y1, int cx0, int cx1, ScaleScratch &sc)
 {
 	const SubRamp *ramps = (s == 2) ? g_ramps2 : g_ramps3;
-	const uint16x8_t (*rc)[16] = (s == 2) ? g_rc2 : g_rc3;
 	/* the stripe's colour plane and luminance plane: two rows above and below, two columns left and right, the border repeated; the stride
 	 * is a whole number of vectors with room for the loads past the last pixel */
 	const int nx = cx1 - cx0, lp = ((nx + 7) & ~7) + 16, lr = y1 - y0 + 4;
@@ -1025,7 +1008,7 @@ static unsigned xbr_rows_neon(const uint16_t *src, int w, int h, int spitch, uin
 					vabdq_u16(D, I), vabdq_u16(H, A), px3);
 			}
 
-			const uint16x8_t anyd = vandq_u16(vorrq_u16(vorrq_u16(m0.any, m1.any), vorrq_u16(m2.any, m3.any)), vcltq_u16(lane_id, vdupq_n_u16((uint16_t) left)));
+			const uint16x8_t anyd = vandq_u16(vorrq_u16(vorrq_u16(m0.edi, m1.edi), vorrq_u16(m2.edi, m3.edi)), vcltq_u16(lane_id, vdupq_n_u16((uint16_t) left)));
 			const unsigned amask = mask_bits(anyd);
 			if (!amask) {
 				for (int k = 0; k < s * s; k++) res[k] = E16;
@@ -1038,7 +1021,7 @@ static unsigned xbr_rows_neon(const uint16_t *src, int w, int h, int spitch, uin
 				const uint16x8_t pB = vld1q_u16(pc + xg - lp), pD = vld1q_u16(pc + xg - 1), pF = vld1q_u16(pc + xg + 1), pH = vld1q_u16(pc + xg + lp);
 				const C12 cE = c12v(E16);
 				const C12 cd0 = c12v(vbslq_u16(m0.px, pF, pH)), cd1 = c12v(vbslq_u16(m1.px, pB, pF)), cd2 = c12v(vbslq_u16(m2.px, pD, pB)), cd3 = c12v(vbslq_u16(m3.px, pH, pD));
-				XCtx cx = { { &m0, &m1, &m2, &m3 }, cE, { cd0, cd1, cd2, cd3 }, E16, rc };
+				XCtx cx = { { &m0, &m1, &m2, &m3 }, cE, { cd0, cd1, cd2, cd3 }, E16 };
 				XFill<s, 0>::go(cx, res);
 				store_rows<s>(q, (size_t) dpitch, res, left);
 				continue;
@@ -1094,6 +1077,8 @@ static bool xbr_neon_selftest()
 			const Q12 q = q12(x);
 			if ((int) cr[k] != q.r || (int) cg[k] != q.g || (int) cb[k] != q.b) return false;
 		}
+		vst1q_u16(lq, pack565(c));
+		if (memcmp(lq, in, sizeof in)) return false;
 	}
 	for (unsigned base = 0; base < 4096; base += 8) {
 		int16_t c12[8];
@@ -1105,21 +1090,44 @@ static bool xbr_neon_selftest()
 			if (pr[k] != (uint16_t) ((v * 31 + 2047) / 4095) || pg[k] != (uint16_t) ((v * 63 + 2047) / 4095)) return false;
 		}
 	}
+	/* the weights: every nested set of decisions, through the vector sums, against the largest ramp */
 	for (int sc_ = 2; sc_ <= 3; sc_++) {
 		SubRamp rp[9];
 		make_ramps(sc_, rp);
 		for (int k = 0; k < sc_ * sc_; k++)
 			for (int l = 0; l < 4; l++)
-				if ((((rp[k].f30[l] | rp[k].f60[l] | rp[k].f45[l] | rp[k].f45i[l]) != 0) ? 1 : 0) != (xlive(sc_, k) >> l & 1)) return false;
+				for (int d = 0; d < 6; d++) {
+					const bool i = d >= 1, r = d >= 2, lo = d == 3 || d == 5, up = d == 4 || d == 5;
+					XM m = { vdupq_n_u16(r ? 0xFFFF : 0), vdupq_n_u16(lo ? 0xFFFF : 0), vdupq_n_u16(up ? 0xFFFF : 0), vdupq_n_u16(i ? 0xFFFF : 0), vdupq_n_u16(0) };
+					int want = 0;
+					if (lo && rp[k].f30[l] > want) want = rp[k].f30[l];
+					if (up && rp[k].f60[l] > want) want = rp[k].f60[l];
+					if (r && rp[k].f45[l] > want) want = rp[k].f45[l];
+					if (i && rp[k].f45i[l] > want) want = rp[k].f45i[l];
+					const int c = xcorner(sc_, k), p = xedge(k);
+					int16x8_t w = vdupq_n_s16(0);
+					if (c >= 0) {
+						if (l == c) w = sc_ == 2 ? w_corner<2>(m) : w_corner<3>(m);
+						else if (l == ((c + 3) & 3)) w = vdupq_n_s16(up ? -64 * 128 : 0);
+						else if (l == ((c + 1) & 3)) w = vdupq_n_s16(lo ? -64 * 128 : 0);
+					} else if (k != 4) {
+						if (l == p) w = w_edge(m.edr, m.edu);
+						else if (l == ((p + 1) & 3)) w = w_edge(m.edr, m.edl);
+					}
+					if (vgetq_lane_s16(w, 0) != -128 * want) return false;
+				}
 	}
-	/* the mix: every weight 0..256 on a spread of 12 bit pairs against the integer formula */
+	/* the blends: every weight 0..256, and the quarter, on a spread of 12 bit pairs against the 32 bit formula */
 	for (int m = 0; m <= 256; m++)
 		for (int a = 0; a < 4096; a += 97)
-			for (int b = 0; b < 4096; b += 101) {
-				int16_t X[8], Y[8], M[8], Z[8];
-				for (int k = 0; k < 8; k++) { X[k] = (int16_t) a; Y[k] = (int16_t) b; M[k] = (int16_t) m; }
-				vst1q_s16(Z, mix16(vld1q_s16(X), vld1q_s16(Y), vld1q_s16(M)));
-				if (Z[0] != (a * (256 - m) + b * m + 128) >> 8) return false;
+			for (int b = 0; b < 4096 - 7 * 101; b += 8 * 101) {
+				static const int16_t step[8] = { 0, 101, 202, 303, 404, 505, 606, 707 };
+				const int16x8_t x = vdupq_n_s16((int16_t) a), y = vaddq_s16(vdupq_n_s16((int16_t) b), vld1q_s16(step)), d = vsubq_s16(y, x);
+				const int16x4_t w = vdup_n_s16((int16_t) m);
+				const int16x8_t want = vaddq_s16(x, vcombine_s16(vrshrn_n_s32(vmull_s16(vget_low_s16(d), w), 8), vrshrn_n_s32(vmull_s16(vget_high_s16(d), w), 8)));
+				uint16x8_t bad = vmvnq_u16(vceqq_s16(mix16(x, y, vdupq_n_s16((int16_t) (-128 * m))), want));
+				if (m == 64) bad = vorrq_u16(bad, vmvnq_u16(vandq_u16(vceqq_s16(quarter16(x, y, vdupq_n_u16(0xFFFF)), want), vceqq_s16(quarter16(x, y, vdupq_n_u16(0)), x))));
+				if (mask_bits(bad)) return false;
 			}
 	return true;
 }

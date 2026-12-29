@@ -19,11 +19,9 @@
  *  0  ARM code in IWRAM, rewritten by an ARM-state STR, runs in its new form
  *  1  Thumb code in IWRAM, rewritten by a Thumb-state STRH
  *  2  ARM code, one byte of it rewritten by STRB (the immediate)
- *  3  STM whose LAST word lands on code (the word STM checks)
- *  4  STM whose FIRST word lands on code and whose last does not: no trap
- *     in either build, and the block runs stale until the next code write
- *     elsewhere -- after which the new bytes must run (kept code is only
- *     revived when its source is unchanged)
+ *  3  STM whose LAST word lands on code
+ *  4  STM whose FIRST word lands on code and whose last does not: the new
+ *     bytes run at once (they used to run only after the next code write)
  *  5  DMA3 copies a new routine over the old one
  *  6  the store rewrites the instruction right after itself (ARM7TDMI 3-stage
  *     pipeline prefetch: the prefetched old instruction runs on this pass)
@@ -54,6 +52,32 @@
  *     words involved (the BIOS IRQ vector at 0x03007FF8/C and the first two
  *     words of the cartridge's own data) are saved and put back, with IRQs off
  *
+ *  Code that runs through a RAM mirror (EWRAM repeats every 256 KiB, IWRAM
+ *  every 32 KiB) sees the pc it runs at, and a write through any mirror is seen
+ *  by the code of all of them:
+ * 20  an overlay in EWRAM run at 0x02F3xxxx calls IWRAM with a Thumb BL, which
+ *     reaches 0x0300xxxx only from there (Pokemon Monomyth's trainer battles;
+ *     a decoy sits where the BL would lead from the home address)
+ * 21  one EWRAM routine that returns its pc, at home and at three mirrors in
+ *     turn, 200 rounds; 22 the same in IWRAM
+ * 23  a routine live at home and at two EWRAM mirrors, rewritten through each of
+ *     them in turn by STR, STRB, STRH, STM, DMA3 and CpuSet; 24 in IWRAM, up
+ *     to its last mirror (0x03FFxxxx)
+ * 25  a block that runs from the last word of EWRAM's last mirror (0x02FFFFFC)
+ *     on into IWRAM at 0x03000000, not into EWRAM's start
+ *
+ *  A block store that writes over live code with any of its words is seen:
+ * 26  a copy loop's stmia r0!, {r3-r10} (pokeemerald-expansion copies its
+ *     decompressors to the stack this way) over a two-word routine at each of
+ *     the eight places, in IWRAM and EWRAM
+ * 27  Thumb PUSH {r1, r2, lr} and ARM STMDB sp!, {r1, r2, lr} over one, in both
+ *
+ * 28  a block that runs over the end of EWRAM to its start, and code writes
+ *     elsewhere: a flush must forget it, or its tag names another block's code
+ * 29  a routine with sound samples behind it, patched before each call, as sound
+ *     mixers are: the scan follows the samples, whose words branch to mirrors
+ *     all over the RAM, and must not run away with it (the game was reset)
+ *
  * "SRAM_V113" below makes the emulator give the cartridge battery SRAM. */
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -65,7 +89,7 @@ typedef volatile u32 vu32;
 #define REG(a) (*(vu16 *)(0x04000000 + (a)))
 #define REG32(a) (*(vu32 *)(0x04000000 + (a)))
 #define SRAM ((vu8 *)0x0E000000)
-#define NTESTS 20
+#define NTESTS 30
 
 volatile u32 g_frames;              /* crt0.S counts vertical blanks here */
 const char save_tag[] __attribute__((used)) = "SRAM_V113";
@@ -84,6 +108,13 @@ typedef u32 (*fn_t)(u32);
 #define T_MOVS_R0(i)  (0x2000u | (i))
 #define T_ADDS_R0(i)  (0x3000u | (i))
 #define T_BX_LR       0x4770u
+#define T_PUSH_LR     0xB500u
+#define T_POP_PC      0xBD00u
+#define A_MOV_R0_PC   0xE1A0000Fu                   /* mov r0, pc          */
+/* bl from halfword address `at` to `to`, first and second halfword */
+#define T_BL_OFF(at, to) ((u32)(to) - ((u32)(at) + 4))
+#define T_BL1(at, to) (0xF000u | ((T_BL_OFF(at, to) >> 12) & 0x7FF))
+#define T_BL2(at, to) (0xF800u | ((T_BL_OFF(at, to) >> 1) & 0x7FF))
 
 /* Helpers in ROM, ARM state: each does one store of its kind. */
 extern void arm_str(u32 addr, u32 val);
@@ -113,7 +144,23 @@ __asm__(
    "  .global thumb_strh\n  .type thumb_strh, %function\n"
    "thumb_strh:\n  strh r1, [r0]\n  bx lr\n"
    "  .arm\n  .balign 4\n"
+   /* 8 words from r1 to r0 with one stm */
+   "  .global arm_copy8\n  .type arm_copy8, %function\n"
+   "arm_copy8:\n  push {r4-r10}\n  ldmia r1!, {r3-r10}\n"
+   "  stmia r0!, {r3-r10}\n  pop {r4-r10}\n  bx lr\n"
+   /* r1, r2 and lr pushed with sp = r0 (interrupts must be off) */
+   "  .global arm_push3\n  .type arm_push3, %function\n"
+   "arm_push3:\n  mov r12, sp\n  mov sp, r0\n  stmdb sp!, {r1, r2, lr}\n"
+   "  mov sp, r12\n  bx lr\n"
+   "  .thumb\n  .thumb_func\n"
+   "  .global thumb_push3\n  .type thumb_push3, %function\n"
+   "thumb_push3:\n  mov r12, sp\n  mov sp, r0\n  push {r1, r2, lr}\n"
+   "  mov sp, r12\n  bx lr\n"
+   "  .arm\n  .balign 4\n"
 );
+extern void arm_copy8(u32 dst, const u32 *src);
+extern void arm_push3(u32 sp, u32 a, u32 b);
+extern void thumb_push3(u32 sp, u32 a, u32 b);
 
 static u32 vsum;     /* everything a test saw, for its log value */
 
@@ -150,6 +197,42 @@ static void cpuset(u32 src, u32 dst, u32 words)
 /* A word in ROM to copy from. */
 static const u32 rom_r5[2] = { A_MOV_R0(55), A_BX_LR };
 static const u32 rom_r10[2] = { A_MOV_R0(77), A_BX_LR };
+
+/* Make `val` the word at `a` in one of six ways (the word after it is bx lr). */
+static void rewrite(u32 how, u32 a, u32 val)
+{
+   static u32 buf[2];
+   buf[0] = val;
+   buf[1] = A_BX_LR;
+   switch (how) {
+   case 0: arm_str(a, val); break;
+   case 1: arm_strb(a, val & 0xFF); break;           /* the immediate */
+   case 2: thumb_strh(a, val & 0xFFFF); break;
+   case 3: arm_stm2(a - 4, A_NOP, val); break;
+   case 4: dma3((u32)buf, a, 2); break;
+   default: cpuset((u32)buf, a, 2); break;
+   }
+}
+
+/* A routine live at n mirrors at once, rewritten through each of them in every
+ * way: all of them must run the new code.  Returns the calls that did not. */
+static u32 mirror_rewrites(const u32 *at, u32 n)
+{
+   u32 bad = 0, imm = 1, how, w, k;
+   for (k = 0; k < n; k++) {
+      wr32(at[0], A_NOP); wr32(at[0] + 4, A_MOV_R0(1)); wr32(at[0] + 8, A_BX_LR);
+   }
+   for (how = 0; how < 6; how++)
+      for (w = 0; w < n; w++) {
+         for (k = 0; k < n; k++)
+            bad += call_arm(at[k], 0) != imm;
+         imm = (imm + 1) & 0xFF;
+         rewrite(how, at[w] + 4, A_MOV_R0(imm));
+         for (k = n; k-- > 0;)
+            bad += call_arm(at[k], 0) != imm;
+      }
+   return bad;
+}
 
 #define IW(off) (0x03004000u + (off))
 #define EW(off) (0x02010000u + (off))
@@ -196,18 +279,18 @@ int main(void)
 
    /* 4: STM whose first word rewrites live code (bx lr -> add r0, #5) and
     * whose last word (bx lr) lands just past the block, where nothing is
-    * tagged: no trap, the block runs stale (1); after a code write to
-    * another routine the new bytes run (6). */
+    * tagged: the new bytes run (6), before and after a code write to another
+    * routine. */
    wr32(IW(0x400), A_MOV_R0(1)); wr32(IW(0x404), A_BX_LR);
    wr32(IW(0x500), A_MOV_R0(2)); wr32(IW(0x504), A_BX_LR);
    v = call_arm(IW(0x400), 0);                /* 1 */
    v = v * 10 + call_arm(IW(0x500), 0);       /* 2 */
    arm_stm2(IW(0x404), A_ADD_R0(5), A_BX_LR);
-   v = v * 10 + call_arm(IW(0x400), 0);       /* 1: stale, as in gpSP */
+   v = v * 10 + call_arm(IW(0x400), 0);       /* 6 */
    arm_str(IW(0x500), A_MOV_R0(3));           /* traps */
    v = v * 10 + call_arm(IW(0x500), 0);       /* 3 */
    v = v * 10 + call_arm(IW(0x400), 0);       /* 6 */
-   result(4, v, 12136);
+   result(4, v, 12636);
 
    /* 5: DMA3 over the routine */
    wr32(IW(0x700), A_MOV_R0(9)); wr32(IW(0x704), A_BX_LR);
@@ -403,6 +486,147 @@ int main(void)
       wr32(0x03000000, s2); wr32(0x03000004, s3);
       REG(0x208) = ime;
       result(19, w, 743);
+   }
+
+   /* 20: an overlay at EWRAM's 0x02F3xxxx calls IWRAM with a Thumb BL */
+   {
+      u32 ov = 0x02F30000u, home = 0x02030000u, fn = IW(0xE00);
+      u32 decoy = 0x02000000u | ((home + (fn - ov)) & 0x3FFFF);
+      wr16(fn, T_ADDS_R0(40)); wr16(fn + 2, T_BX_LR);
+      wr16(decoy, T_MOVS_R0(99)); wr16(decoy + 2, T_BX_LR);
+      wr16(home + 0, T_PUSH_LR);
+      wr16(home + 2, T_BL1(ov + 2, fn)); wr16(home + 4, T_BL2(ov + 2, fn));
+      wr16(home + 6, T_ADDS_R0(2));
+      wr16(home + 8, T_BL1(ov + 8, fn)); wr16(home + 10, T_BL2(ov + 8, fn));
+      wr16(home + 12, T_POP_PC);
+      for (v = i = 0; i < 50; i++)
+         v += call_thumb(ov, i & 3) - (i & 3);
+      result(20, v, 50 * 82);
+   }
+
+   /* 21, 22: the pc a routine reads is the one it was called at */
+   {
+      static const u32 ew[4] = { EW(0x3000), EW(0x43000), EW(0x283000), EW(0xF83000) };
+      static const u32 iw[4] = { IW(0xF00), IW(0x8F00), IW(0x38F00), IW(0xFF8F00) };
+      u32 t, bad;
+      for (t = 0; t < 2; t++) {
+         const u32 *at = t ? iw : ew;
+         wr32(at[0], A_NOP); wr32(at[0] + 4, A_MOV_R0_PC); wr32(at[0] + 8, A_BX_LR);
+         for (bad = i = 0; i < 200; i++) {
+            u32 a = at[((i * 7) >> 1) & 3];
+            bad += call_arm(a, 0) != a + 12;
+         }
+         result(21 + t, bad, 0);
+      }
+   }
+
+   /* 23, 24: a write through any mirror reaches the code of all of them */
+   {
+      static const u32 ew[3] = { EW(0x4000), EW(0x84000), EW(0xF84000) };
+      static const u32 iw[4] = { IW(0x1000), IW(0x9000), IW(0x39000), IW(0xFF9000) };
+      result(23, mirror_rewrites(ew, 3), 0);
+      result(24, mirror_rewrites(iw, 4), 0);
+   }
+
+   /* 25: from the last word of EWRAM's last mirror on into IWRAM */
+   {
+      u32 s0 = *(vu32 *)0x0203FFFC, s1 = *(vu32 *)0x02000000;
+      u32 s2 = *(vu32 *)0x03000000, s3 = *(vu32 *)0x03000004;
+      u16 ime = REG(0x208);
+      REG(0x208) = 0;
+      wr32(0x0203FFFC, A_ADD_R0(1));
+      wr32(0x02000000, A_BX_LR);             /* where a mirror would go on */
+      wr32(0x03000000, A_ADD_R0(2));
+      wr32(0x03000004, A_BX_LR);
+      w = call_arm(0x02FFFFFC, 10);               /* 13 */
+      arm_str(0x03000000, A_ADD_R0(4));
+      w = w * 100 + call_arm(0x02FFFFFC, 10);     /* 15 */
+      wr32(0x0203FFFC, s0); wr32(0x02000000, s1);
+      wr32(0x03000000, s2); wr32(0x03000004, s3);
+      REG(0x208) = ime;
+      result(25, w, 1315);
+   }
+
+   /* 26, 27: block stores over code, whichever word of theirs hits it */
+   {
+      static u32 src[8];
+      u32 r, k, j, bad = 0;
+      u16 ime;
+      for (r = 0; r < 2; r++)
+         for (k = 0; k < 8; k++) {
+            u32 a = r ? EW(0x5000) : IW(0x1200);
+            for (j = 0; j < 10; j++)
+               wr32(a + 4 * j, A_NOP);
+            wr32(a + 4 * k, A_MOV_R0(1)); wr32(a + 4 * k + 4, A_BX_LR);
+            bad += call_arm(a + 4 * k, 0) != 1;
+            for (j = 0; j < 8; j++)
+               src[j] = A_NOP;
+            src[k] = A_MOV_R0(2);
+            if (k < 7)
+               src[k + 1] = A_BX_LR;
+            arm_copy8(a, src);
+            bad += call_arm(a + 4 * k, 0) != 2;
+         }
+      result(26, bad, 0);
+      bad = 0;
+      ime = REG(0x208);
+      REG(0x208) = 0;
+      for (r = 0; r < 4; r++) {
+         u32 a = (r & 1) ? EW(0x5100) : IW(0x1300);
+         wr32(a, A_MOV_R0(3)); wr32(a + 4, A_BX_LR); wr32(a + 8, 0);
+         bad += call_arm(a, 0) != 3;
+         (r & 2 ? thumb_push3 : arm_push3)(a + 12, A_MOV_R0(4), A_BX_LR);
+         bad += call_arm(a, 0) != 4;
+      }
+      REG(0x208) = ime;
+      result(27, bad, 0);
+   }
+
+   /* 28: a block over the end of EWRAM, flushed by a write to another one */
+   {
+      static const u32 at[5] = { EW(0x6000), EW(0x6100), EW(0x6200), EW(0x6300), EW(0x6400) };
+      u32 s0 = *(vu32 *)0x0203FFF8, s1 = *(vu32 *)0x0203FFFC;
+      u32 s2 = *(vu32 *)0x02000000, s3 = *(vu32 *)0x02000004, bad = 0, r, n;
+      wr32(0x0203FFF8, A_ADD_R0(1)); wr32(0x0203FFFC, A_NOP);
+      wr32(0x02000000, A_ADD_R0(2)); wr32(0x02000004, A_BX_LR);
+      for (i = 0; i < 5; i++) {
+         wr32(at[i], A_ADD_R0(10 + i)); wr32(at[i] + 4, A_BX_LR);
+      }
+      for (r = 0; r < 12; r++) {
+         n = r % 5;                             /* blocks before it: its tag */
+         bad += call_arm(at[0], 0) != (r ? 20 + r - 1 : 10);
+         bad += call_arm(0x0203FFF8, 0) != 3;
+         arm_str(at[0], A_ADD_R0(20 + r));
+         for (i = 1; i < 5; i++)
+            if (i <= n)
+               bad += call_arm(at[i], 0) != 10 + i;
+         bad += call_arm(0x0203FFF8, 0) != 3;
+      }
+      wr32(0x0203FFF8, s0); wr32(0x0203FFFC, s1);
+      wr32(0x02000000, s2); wr32(0x02000004, s3);
+      result(28, bad, 0);
+   }
+
+   /* 29: samples behind a routine */
+   {
+      static const u32 seed[2] = { 0xA0537514u, 0x655BC20Eu };
+      u32 at = EW(0x10000), r, n, bad = 0;
+      for (r = 0; r < 2; r++) {
+         u32 x = seed[r];
+         for (i = 4; i < 0x2000; i++) {
+            x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+            wr32(at + 4 * i, (x & 0x0F0F0F0F) | (((x >> 4) & 0x01010101) * 0xF0));
+         }
+         wr32(at + 4, 0xE3500000u); wr32(at + 8, 0x112FFF1Eu);  /* cmp r0, #0; bxne lr */
+         wr32(at + 12, A_NOP);
+         for (n = 1; n < 20; n++) {
+            arm_str(at, A_ADD_R0(n));
+            bad += call_arm(at, 1) != 1 + n;
+         }
+      }
+      for (i = 0; i < 0x2000; i++)
+         wr32(at + 4 * i, 0);
+      result(29, bad, 0);
    }
 
    (void)vsum;

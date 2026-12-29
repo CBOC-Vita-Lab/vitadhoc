@@ -36,6 +36,9 @@ int  save_sync_enabled(void);
  * Linux twin, for the tests). */
 const char *save_sync_ra_dir(void);
 
+/* The app's tr(): the player's sentences in its language. */
+void save_sync_set_translator(const char *(*tr_fn)(const char *key));
+
 /* The game's save was just taken from `src` (a RetroArch Game.srm): remember
  * the pair.  Call right after the copy. */
 void save_sync_link(const char *save_path, const char *src_path);
@@ -79,6 +82,43 @@ int save_sync_tidy_beside_rom(const char *old_slot1, const char *new_slot1);
 enum { SS_DEST_RETROARCH = 0, SS_DEST_ROM_SAV = 1 };
 int save_sync_export_now(const char *save_path, const char *rom_path, int kind,
                          int dest, char *where, size_t wcap, char *note, size_t cap);
+
+/* ---- a save from another emulator -----------------------------------------
+ * Where one is looked for: <data>/import/, beside the game, then the newest of
+ * RetroArch's (its configured folder too) and Emu4Vita++'s. */
+enum { SS_FROM_IMPORT = 0, SS_FROM_GAMEDIR, SS_FROM_RETROARCH, SS_FROM_EMU4VITA };
+
+/* The candidate into `out`.  1 = found (and not the same as the game's own
+ * save, if it has one), 2 = only the same save was found, 0 = none.  A file
+ * with nothing saved in it, or of a size the game cannot load, is not one. */
+int save_sync_import_find(const char *save_path, const char *rom_path, int kind,
+                          char *out, size_t cap, int *from);
+
+/* 1 = a save that is not the game's own waits in <data>/import/. */
+int save_sync_import_waiting(const char *save_path, const char *rom_path, int kind);
+
+/* A game with no save was just given one from a place that is not RetroArch's:
+ * a RetroArch file that differs is not written over (save_sync_heal_game). */
+void save_sync_imported(const char *save_path);
+
+/* "Import save": the candidate is copied aside now and takes the save's place
+ * at the next start (the running game still holds the old one); a second press
+ * takes that back.  1 = staged, 3 = taken back, 2 = same save, 0 = nothing
+ * found, -1 = failed.  `note` = the sentence. */
+int save_sync_import_stage(const char *save_path, const char *rom_path, int kind,
+                           char *note, size_t cap);
+
+/* At a game's start, before anything reads the save: put a staged import in
+ * place, after a verified backup of the save, and set the game's Continue
+ * point (`resume_path`, a moment of the old save) aside.  1 = done, 0 = none
+ * staged, -1 = not done: the save is as it was and the import is dropped (its
+ * file is still where it was found). */
+int save_sync_import_apply(const char *save_path, const char *resume_path,
+                           char *note, size_t cap);
+
+/* A file taken from <data>/import/ is renamed *.imported (.imported2, ...):
+ * an earlier one is never removed. */
+int save_sync_import_retire(const char *path);
 
 /* fe_host's hook: the battery file at `save_path` was just written. */
 void app_battery_written(const char *save_path);

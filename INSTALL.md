@@ -263,13 +263,15 @@ and check the new expected save name before continuing.
 Put a PNG in `ux0:data/GBAdhoc/overlays/` and it is drawn over the game, with
 its own transparency: a bezel, a Game Boy shell, a dot-matrix mask.
 
-- `overlays/gba.png`, `gb.png`, `gbc.png`, `snes.png`, `nes.png`, `ws.png`, `md.png`, `segacd.png`, `sms.png`, `gg.png`, `sg1000.png`: for every game of that console.
+- `overlays/gba.png`, `gb.png`, `gbc.png`, `snes.png`, `nes.png`, `ws.png`, `md.png`, `scd.png`, `sms.png`, `gg.png`, `sg.png`: for every game of that console.
 - `overlays/<game name>.png` (the game's file name without its extension):
   for that game only.
 
-960×544 matches the Vita's screen pixel for pixel; other sizes (up to
-1024×1024) are stretched to fit. **Settings > Display > Screen overlay** turns
-them on or off, and **Scanlines** and **LCD grid** (each 0 for off to 10) draw those looks, alone or together.
+960×544 matches the Vita's screen pixel for pixel; other sizes (up to about
+2048×1200, 8 MB) are made to fit. **Settings > Display > Bezel** picks one of the
+folder's PNGs for the console or the game, or turns them off; if the PNG has a
+see-through window, **Fit picture to bezel** sizes the game to it. **CRT curve** bends
+the picture (0 for off to 10), and **Scanlines** and **LCD grid** (each 0 for off to 10) draw those looks, alone or together.
 
 ## ROM Hacks And Translations
 

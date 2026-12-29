@@ -154,6 +154,7 @@ menu.auto_adapts_to_keep_60_fps	Auto se adapta para manter 60 fps; suaviza quand
 menu.back	Voltar
 menu.back_to_the_game	Voltar ao jogo
 menu.back_to_the_game_list	Voltar à lista de jogos?
+menu.bends_the_picture_like_a_crt_tube	Curva a imagem como um tubo CRT, com cantos escuros arredondados. 1 é leve, 10 forte.
 menu.bigger_text_in_the_menus_of	Texto maior nos menus do app e dos players.
 menu.bilinear	Bilinear
 menu.brighter_text_and_clearer_edges_in	Texto mais claro e bordas mais nítidas nos menus do app e dos players.
@@ -179,6 +180,7 @@ menu.controls_reset_to_the_defaults	Controles restaurados ao padrão
 menu.controls_save_failed	Não foi possível salvar os controles: %s
 menu.could_not_change_slot_lock	Não foi possível alterar a trava do slot
 menu.could_not_save_the_state_the	Não foi possível salvar o estado: o jogo não pôde ser capturado
+menu.crt_curve	Curvatura CRT
 menu.crt_mask	Máscara CRT
 menu.customised	Personalizado
 menu.d_pad	D-pad
@@ -420,6 +422,8 @@ patch.the_patched_rom_does_not_match	A ROM com patch não confere com o checksum
 patch.the_patched_rom_would_be_too	A ROM com patch ficaria grande demais
 patch.this_patch_was_made_for_a	Este patch foi feito para outra ROM
 player.a_name_for_it_you_can	Um nome para ele (pode deixar vazio)
+player.a_png_in_overlays_drawn_over	Uma moldura de overlays/ sobre o jogo. Auto usa o PNG com o nome do jogo ou console.
+player.bezel	Moldura
 player.brought_in_the_newer_retroarch_save	Save mais novo do RetroArch importado
 player.cancel_hint	%s: cancelar
 player.cheat_added	Cheat adicionado e ativado: %s
@@ -437,6 +441,7 @@ player.could_not_save_the_screen_settings	Não foi possível salvar os ajustes d
 player.draws_each_picture_on_its_own	Desenha cada imagem em uma thread própria, então opções de imagem pesadas não deixam o jogo lento. Desligue se a imagem tiver problemas.
 player.european_games_run_at_50_hz	Jogos europeus rodam a 50 Hz. O 50 Hz suave os joga na velocidade real e uniformiza a imagem: um refresh em seis mostra a mistura de dois quadros. O 50 Hz real repete um quadro em seis; o 60 Hz rápido os roda 20 % mais rápido, como em uma tela de 60 Hz.
 player.fast_60_hz	60 Hz rápido
+player.fit_picture_to_bezel	Ajustar imagem à moldura
 player.game_not_started_err	Não foi possível iniciar este jogo: %s
 player.moved_old_states	%d estados antigos movidos para os novos slots
 player.moved_one_old_state	%d estado antigo movido para os novos slots
@@ -476,6 +481,7 @@ player.true_50_hz	50 Hz real
 player.two_player_game	Jogo para dois
 player.unknown_error	erro desconhecido
 player.video_filter	Filtro de vídeo
+player.when_a_bezel_has_a_see	Moldura com janela transparente: a imagem é ajustada dentro dela.
 player.when_a_scene_is_too_heavy	Quando uma cena é pesada demais para todos os quadros, mostra um quadro sim, outro não, de forma uniforme. O jogo em si mantém a velocidade total.
 ra.achievement	Conquista: %s (%u)
 ra.achievements_sent	Conquistas enviadas

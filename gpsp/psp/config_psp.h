@@ -553,6 +553,7 @@ typedef struct
    int  color, ghost, wide, wide_fill;
    int  scan, grid, glow;
    int  crt;            /* CRT mask 0..10 (pcfg_display), mirrored like scan */
+   int  curve;          /* CRT curve 0..10 (pcfg_display), mirrored like scan */
    int  sgb_border;     /* the GB profile's Super Game Boy border (pcfg_display) */
    int  quality;      /* 0 legacy auto; 1 native; 2/3 enhancement factor */
 #endif
@@ -729,6 +730,9 @@ typedef struct
    /* CRT mask 0..10 (crt_<c>, absent: 0): an aperture grille multiplied
     * over the picture, one extra quad (playerkit/src/pk_screen.h). */
    int crt;
+   /* CRT curve 0..10 (curve_<c>, absent: 0): the finished picture bent like
+    * a tube's (playerkit/src/pk_curve.h). */
+   int curve;
    /* WIDE VIEW (gpsp/wide.c), CONFIG.INI wide_gba: more of the game beside
     * the console's 240 pixels instead of bars.
     *   0 off; 1 in the games it has a profile for (the default);
@@ -753,6 +757,7 @@ typedef struct
 #define PCFG_SCAN_DEF   0
 #define PCFG_GRID_DEF   0
 #define PCFG_CRT_DEF    0
+#define PCFG_CURVE_DEF  0
 #define PCFG_GHOST_DEF  0
 /* The strength a file's pre-2.0 `filter` of LCD grid or scanlines becomes:
  * vita.ini's grid_strength (main_vita.c sets it before pcfg_load; 5 else). */

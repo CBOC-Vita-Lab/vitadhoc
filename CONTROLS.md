@@ -16,7 +16,7 @@ raw physical buttons: `Circle = A`, `Cross = B`.)
 | --- | --- |
 | Left / right | Move along your games |
 | Cross | Play, or **Continue** where you left off |
-| Up | **Start over** from the battery save |
+| Up, twice | **Title screen**: start the game from its title instead of continuing. Your save is kept; the Continue point is replaced as you play, which is why it is asked for twice |
 | Down | Show the game's save states; pick one and press Cross |
 | Square | Star or unstar the game |
 | Select | Step through the views: All games, Starred, Recent, Most played, Not played yet, then each collection, RetroArch playlist and Emu4Vita++ playlist that has a game on this console (it steps as you press Select; Select + Square takes that step back and opens Collections) |

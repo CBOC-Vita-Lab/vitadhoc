@@ -60,10 +60,13 @@ ifeq ($(NEON_MEMOPS),1)
 PK_OBJS += $(B)/pk/pk_neon_memops.o
 NEON_MEMOPS_LD := -Wl,--wrap=memcpy -Wl,--wrap=memmove -Wl,--wrap=memset
 endif
+# VitaSDK's rename() removes the destination even when the source is missing (playerkit/vita/pk_rename.c).
+RENAME_LD := -Wl,--wrap=rename
+PK_OBJS += $(B)/pk/pk_rename.o
 LINK_STAMP := $(B)/.linkflags
 $(LINK_STAMP): FORCE
 	@mkdir -p $(B)
-	@printf '%s\n' '$(STDIO_LOCK_LD) | $(NEON_MEMOPS_LD)' > $@.new
+	@printf '%s\n' '$(STDIO_LOCK_LD) | $(NEON_MEMOPS_LD) | $(RENAME_LD)' > $@.new
 	@cmp -s $@.new $@ || cp $@.new $@
 	@rm -f $@.new
 NP_OBJS := $(patsubst $(GP)/%.c,$(B)/gp/%.o,$(NETPLAY_GP_SRC))
@@ -95,7 +98,7 @@ $(B)/mdcore.o: FORCE
 FORCE:
 
 MD_OBJS := $(B)/mdcore.o $(FE_OBJS) $(NP_OBJS) $(WK_OBJS) $(PK_OBJS) $(V2D_OBJS) $(SHADERS)
-LINK_ELF = $(CXX) $(CPUFLAGS) -Wl,-q -Wl,--gc-sections -Wl,-u,sceUserMainThreadStackSize -Wl,-u,_newlib_heap_size_user -Wl,-Map=$(B)/md.map $(STDIO_LOCK_LD) $(NEON_MEMOPS_LD) -o $(B)/md.elf $(MD_OBJS) $(1) $(LIBS)
+LINK_ELF = $(CXX) $(CPUFLAGS) -Wl,-q -Wl,--gc-sections -Wl,-u,sceUserMainThreadStackSize -Wl,-u,_newlib_heap_size_user -Wl,-Map=$(B)/md.map $(STDIO_LOCK_LD) $(NEON_MEMOPS_LD) $(RENAME_LD) -o $(B)/md.elf $(MD_OBJS) $(1) $(LIBS)
 $(B)/md.elf: $(MD_OBJS) $(LINK_STAMP)
 	$(call LINK_ELF,)
 	$(call CHECK_WEAK,$@)
@@ -171,6 +174,9 @@ $(B)/pk/pk_gfx_vita.o: $(PK)/vita/pk_gfx_vita.cpp $(wildcard $(PK)/vita/*.h) $(P
 	@mkdir -p $(B)/pk
 	$(CXX) -MMD -MP $(CPUFLAGS) $(OPT) -g -std=gnu++14 -w -fno-strict-aliasing -fno-rtti -fno-exceptions -fno-threadsafe-statics $(GC_FLAGS) -D__vita__ -I$(PK)/src -I$(PK)/vita -I$(V2D)/include -c -o $@ $<
 $(B)/pk/pk_stdio_lock.o: $(PK)/vita/pk_stdio_lock.c
+	@mkdir -p $(B)/pk
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(B)/pk/pk_rename.o: $(PK)/vita/pk_rename.c
 	@mkdir -p $(B)/pk
 	$(CC) $(CFLAGS) -c -o $@ $<
 $(B)/pk/pk_neon_memops.o: $(PK)/vita/pk_neon_memops.c

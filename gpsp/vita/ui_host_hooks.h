@@ -90,6 +90,11 @@ void ui_host_look_changed(void);
  * default: -1. */
 int ui_host_sensor_level(void);
 
+/* Home screen icon: the request is on the card (bubble_app.h); leave this
+ * program for app0:bubble.bin, which starts it again.  Returns only when that
+ * did not happen.  Weak default: returns at once. */
+void ui_host_bubble_go(void);
+
 /* ---- Mystery Gift (declared in psp/ui_psp.h; listed here for completeness)
  *   int         mgift_ui_active(void);   1 while the listener is up
  *   const char *mgift_ui_line1(void);    what is happening
@@ -142,6 +147,9 @@ void        ui_savset_add(const char *path);
  * dest 0 = for RetroArch, 1 = plain .sav beside the game.  0 = done. */
 int         ui_host_export_save(int dest, char *where, size_t wcap, char *note,
                                 size_t cap);
+/* Settings > This game > Import save from another emulator: staged for the
+ * game's next start.  `note` = the sentence to show. */
+int         ui_host_import_save(char *note, size_t cap);
 /* Settings > This game > Game Boy type (main_vita.c, gbkind.h): the running
  * Game Boy game's own override in gb_override.txt.  get: 0 Auto, 1 Game Boy,
  * 2 Game Boy Color.  set: the same values; 0 = written, -1 = not. */
@@ -178,9 +186,14 @@ void        ui_host_sync_ra_set(int on);
 int         ui_host_cpu_fast(void);          /* Settings > CPU speed: 1 = 500 MHz */
 void        ui_host_cpu_set(int fast);
 const char *ui_host_cpu_note(void);          /* "Measured: 496 MHz" and a hint */
-int         ui_host_overlay_on(void);
-void        ui_host_overlay_set(int on);
-const char *ui_host_overlay_name(void);
+int         ui_host_overlay_on(void);       /* 0: every bezel switched off */
+void        ui_host_overlay_step(int dir);  /* Auto, each PNG, Off */
+const char *ui_host_overlay_name(void);     /* the file in use, "" = none */
+const char *ui_host_overlay_choice(void);   /* "" Auto, "off", or a file */
+int         ui_host_overlay_has_files(void);
+void        ui_host_overlay_preview(int x, int y, int w, int h);
+int         ui_host_bezel_fit(void);
+void        ui_host_bezel_fit_set(int on);
 /* Settings > Controls > A and B buttons: 1 when Circle is the Game Boy's A
  * (and confirms in the menus) -- g_pcfg.ab_buttons if the player chose, else
  * the Vita's own Enter button.  ui_host_buttons_changed(): that row changed;

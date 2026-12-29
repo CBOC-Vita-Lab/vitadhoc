@@ -310,6 +310,7 @@ menu.back	Atrás
 menu.back_to_the_game	Volver al juego
 # context: question box
 menu.back_to_the_game_list	¿Volver a la lista de juegos?
+menu.bends_the_picture_like_a_crt_tube	Curva la imagen como un tubo CRT, con esquinas oscuras redondeadas. 1 es leve, 10 fuerte.
 # context: on-screen text
 menu.bigger_text_in_the_menus_of	Texto más grande en los menús de la app y los reproductores.
 # context: row value
@@ -360,6 +361,7 @@ menu.controls_save_failed	No se pudieron guardar los controles: %s
 menu.could_not_change_slot_lock	No se pudo cambiar el bloqueo de la ranura
 # context: toast notice
 menu.could_not_save_the_state_the	No se pudo guardar el estado: no se pudo capturar el juego
+menu.crt_curve	Curvatura CRT
 # context: row label
 menu.crt_mask	Máscara CRT
 # context: row value
@@ -842,6 +844,8 @@ patch.the_patched_rom_would_be_too	La ROM parcheada sería demasiado grande
 patch.this_patch_was_made_for_a	Este parche se hizo para otra ROM
 # context: on-screen text
 player.a_name_for_it_you_can	Un nombre (puedes dejarlo vacío)
+player.a_png_in_overlays_drawn_over	Un marco de overlays/ sobre el juego. Auto usa el PNG con el nombre del juego o la consola.
+player.bezel	Marco
 # context: toast notice
 player.brought_in_the_newer_retroarch_save	Se trajo la partida más reciente de RetroArch
 # context: hint at the bottom of the two-player connection screen; %s is the button (Circle or Cross)
@@ -876,6 +880,7 @@ player.draws_each_picture_on_its_own	Dibuja cada imagen en su propio hilo, así 
 player.european_games_run_at_50_hz	Los juegos europeos van a 50 Hz. 50 Hz suave los juega a su velocidad real y uniformiza la imagen: una de cada seis actualizaciones mezcla dos fotogramas. 50 Hz real repite un fotograma de cada seis; 60 Hz rápido los hace ir un 20 % más rápido, como en una pantalla de 60 Hz.
 # context: on-screen text
 player.fast_60_hz	60 Hz rápido
+player.fit_picture_to_bezel	Ajustar imagen al marco
 # context: notice kept for the app; %s is the core's own message (English)
 player.game_not_started_err	No se pudo iniciar este juego: %s
 # context: toast
@@ -954,6 +959,7 @@ player.two_player_game	Juego de dos jugadores
 player.unknown_error	error desconocido
 # context: help line under a row
 player.video_filter	Filtro de vídeo
+player.when_a_bezel_has_a_see	Marco con ventana transparente: la imagen se ajusta dentro.
 # context: on-screen text
 player.when_a_scene_is_too_heavy	Cuando una escena es demasiado pesada para todos los fotogramas, se muestra uno de cada dos, parejo. El juego mantiene toda la velocidad.
 # context: toast on an unlock: title and points

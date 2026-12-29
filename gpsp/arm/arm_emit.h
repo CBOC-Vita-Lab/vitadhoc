@@ -2310,7 +2310,9 @@ do {                                                                          \
   thumb_generate_load_reg(reg_s0, REG_SAVE);                                  \
   generate_add_reg_reg_imm(reg_a0, reg_s0, (bit_count[reg_list] * 4), 0);     \
   thumb_generate_load_reg(reg_a1, REG_LR);                                    \
-  generate_store_call_u32_safe()
+  /* the last word of the transfer: it has the code write check */            \
+  generate_store_call_u32();                                                  \
+  arm_mem_pc_record(translation_ptr, pc + 2, ram_region)
 
 #define thumb_block_memory_load()                                             \
   generate_load_call_u32();                                                   \
@@ -2492,6 +2494,15 @@ void *div6, *divarm7;
 #define arm_hle_div_arm(cpu_mode)                                             \
   cycle_count += 14 + 32;                                                     \
   generate_hle_div_call(divarm7, armfn_divarm7);
+
+/* Processes an event if it is time for it, and goes on (cpu_threaded.c). */
+#define generate_event_check(type)                                            \
+{                                                                             \
+  u8 *event_checked;                                                          \
+  generate_cycle_update();                                                    \
+  generate_branch_update(event_checked, pc, type);                            \
+  generate_branch_patch_unconditional(event_checked, translation_ptr);        \
+}                                                                             \
 
 #define generate_translation_gate(type)                                       \
   generate_update_pc(pc);                                                     \

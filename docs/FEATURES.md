@@ -542,7 +542,8 @@ eleven consoles in `display.ini` beside `config.ini`):
   | App: Save states, Cheats (with Add a code and Search memory), the Play together page | Yes. A hint line or pop-up message too wide for the screen at the larger size stays at the normal size |
   | App: Button mapping, Button test, Cover picture, the pages Play together opens, the plain list view | Not yet: these keep the normal size, apart from the page title (their rows are built for it) |
 
-**Settings > Display > Screen overlay** controls overlays. **Scanlines** and **LCD grid**
+**Settings > Display > Bezel** picks the PNG over the game (`docs/LOOKS.md`) and **Fit picture
+to bezel** sizes the game to its window. **CRT curve**, **Scanlines** and **LCD grid**
 are separate rows, each 0 (off, the default) to 10. Screenshots use
 **Settings > Interface > Screenshot folder** (or `vita.ini screenshots=`), or
 the default `ux0:data/GBAdhoc/screenshots/`, in both the main app and the Super

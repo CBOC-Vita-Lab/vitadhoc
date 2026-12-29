@@ -76,6 +76,11 @@ typedef enum
 extern u32 gbc_update_count;
 
 extern u32 frame_counter;
+
+/* stuck.c: has the game stopped?  (one log block after three seconds) */
+void gpsp_stuck_reset(void);
+u32 gpsp_stuck_frame(void);
+u32 gpsp_stuck_line(u32 why, u32 line, char *buf, u32 cap);
 extern u32 cpu_ticks;
 extern u32 execute_cycles;
 extern u32 skip_next_frame;

@@ -31,6 +31,7 @@ public:
 	void tex_draw(Texture *t, float sx, float sy, float sw, float sh,
 	              float dx, float dy, float dw, float dh, uint32_t tint, bool smooth);
 	void tex_draw_mul(Texture *t, float sx, float sy, float sw, float sh, float dx, float dy, float dw, float dh);
+	void tex_mesh_mul(Texture *t, const pkc_vert *v, int n);
 	void clip(float x, float y, float w, float h);
 	void clip_off();
 };

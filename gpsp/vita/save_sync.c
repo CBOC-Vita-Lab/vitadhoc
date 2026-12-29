@@ -81,6 +81,17 @@ static void ss_unlock(void) { }
 #endif
 
 static int is_dir(const char *p);
+static int is_blank(const char *p);
+static int holds_save(const char *src, const char *save);
+static void export_recover(const char *t);
+
+/* Nothing has this name -- and the card said so.  A card that does not answer
+ * is not "no file": rename() on the Vita deletes what it lands on first. */
+static int absent(const char *p)
+{
+   struct stat st;
+   return stat(p, &st) != 0 && (errno == ENOENT || errno == ENOTDIR);
+}
 
 typedef struct
 {
@@ -102,6 +113,8 @@ typedef struct
 #define SSF_HEALED   1           /* the plain copy for other emulators is dealt
                                   * with: made, linked, or kept apart on purpose */
 #define SSF_CONFLICT 2           /* ...kept apart: the other file differs */
+#define SSF_IMPORTED 4           /* taken from another place than RetroArch's
+                                  * file: the copy's date says nothing */
 
 void save_sync_init(const char *app_root)
 {
@@ -123,6 +136,14 @@ void save_sync_init(const char *app_root)
    snprintf(g_ra, sizeof(g_ra), "%s/retroarch/savefiles", g_root);
    snprintf(g_racfg, sizeof(g_racfg), "%s/retroarch/retroarch.cfg", g_root);
 #endif
+   /* a record update cut between its two renames: put the old one back */
+   {
+      char old[SS_PATH + 32];
+      struct stat st;
+      snprintf(old, sizeof(old), "%s.old", g_rec_path);
+      if (absent(g_rec_path) && stat(old, &st) == 0)
+         (void)rename(old, g_rec_path);
+   }
    g_ctx_kind = -1;
    g_ctx_rom[0] = g_ctx_save[0] = g_late_note[0] = 0;
    ss_unlock();
@@ -145,6 +166,36 @@ int save_sync_enabled(void)
 }
 
 const char *save_sync_ra_dir(void) { return g_ra; }
+
+static const char *(*g_tr)(const char *key);
+
+void save_sync_set_translator(const char *(*tr_fn)(const char *key)) { g_tr = tr_fn; }
+
+/* 1 = on the battery writer's thread, where the catalogue (which a language
+ * change frees) is not to be read: the sentence is made in save_sync_take_note */
+static int g_writer;
+
+/* the player's language, else the English given here */
+static const char *tx(const char *key, const char *en) __attribute__((format_arg(2)));
+static const char *tx(const char *key, const char *en)
+{
+   const char *t = g_tr && !g_writer ? g_tr(key) : NULL;
+   return t && t[0] && strcmp(t, key) ? t : en;
+}
+
+/* A sentence cut at the end of its buffer never ends in part of a letter
+ * (a path or a name in it may be long). */
+static void note_whole(char *note, size_t cap)
+{
+   size_t n = note && cap ? strlen(note) : 0;
+   if (n + 1 < cap || !n)
+      return;
+   while (n && ((unsigned char)note[n - 1] & 0xC0) == 0x80)
+      n--;
+   if (n && (unsigned char)note[n - 1] >= 0xC0)
+      n--;
+   note[n] = 0;
+}
 
 /* ---- small file helpers ---- */
 static int stat_file(const char *p, long *size, long *mtime)
@@ -191,6 +242,8 @@ static int promote(const char *tmp, const char *dest)
    char old[SS_PATH * 2 + 16];
    struct stat st;
    int had = stat(dest, &st) == 0;
+   if (!had && errno != ENOENT)
+      return -1;                       /* the card did not answer */
    if (snprintf(old, sizeof(old), "%s.old", dest) >= (int)sizeof(old))
       return -1;
    if (had)
@@ -356,7 +409,8 @@ static int backup_file(const char *from, const char *why, const uint32_t *expect
 static void note_fail(char *note, size_t cap, const char *what)
 {
    if (note && cap && !note[0])
-      snprintf(note, cap, "%s - nothing was overwritten (%s)", what, g_berr);
+      snprintf(note, cap, tx("app.sync_nothing_overwritten",
+         "%s - nothing was overwritten (%s)"), what, g_berr);
 }
 
 /* ---- the record file ---- */
@@ -432,6 +486,10 @@ static int rec_put(const ss_rec *r)
    FILE *in = fopen(g_rec_path, "rb"), *out;
    int ok = 1;
 
+   /* only ENOENT means there is no record: rewriting one that would not
+    * open would lose every other game's line */
+   if (!in && errno != ENOENT)
+      return -1;
    snprintf(tmp, sizeof(tmp), "%s.tmp", g_rec_path);
    out = fopen(tmp, "wb");
    if (!out)
@@ -588,8 +646,10 @@ static int sync_out(ss_rec *r, long ours_len)
       return 1;
    }
    clen = core_len(cur_size);
+   /* (our image holds the source's trailer bytes right after the save when
+    * the save was taken from it: they are not save data) */
    if (ours_len >= 131072 && clen < 131072 &&
-       has_data_between(r->save, clen, 131072))
+       has_data_between(r->save, cur_size, 131072))
    {
       fe_evt("save_sync_out skipped: the save is larger than the source "
              "(%ld) src=\"%s\"", cur_size, r->src);
@@ -605,6 +665,10 @@ static int sync_out(ss_rec *r, long ours_len)
       return -2;
    }
    limit = ours_len < cur_size ? ours_len : cur_size;
+   /* a smaller save inside our 128 KB image: what follows it there is not
+    * the source's clock trailer, which stays its own */
+   if (ours_len >= 131072 && clen < 131072 && limit > clen)
+      limit = clen;
    snprintf(tmp, sizeof(tmp), "%s.import", r->src);
    in = fopen(r->save, "rb");
    old = fopen(r->src, "rb");
@@ -711,19 +775,22 @@ static void save_sync_game_start_locked(const char *save_path, char *note, size_
    {
       long s_size, s_mtime;
       uint32_t s_crc;
+      export_recover(r.src);           /* a write of it that was cut short */
       if (stat_file(r.src, &s_size, &s_mtime) == 0 &&
           crc_file(r.src, &s_crc, &s_size) == 0)
       {
          int src_changed = s_size != r.src_size || s_crc != r.src_crc;
          int ours_known = have && r.our_crc != 0;
          int ours_changed = ours_known && ours_crc != r.our_crc;
-         if (src_changed && s_size > 0 && s_crc != ours_crc)
+         if (src_changed && s_size > 0 && s_crc != ours_crc &&
+             !holds_save(r.src, save_path))
          {
             /* Equal times: if only the source changed it is the newer one;
              * if both may have changed there is nothing to pick by. */
             int tie = s_mtime == ours_mtime;
             int both = ours_changed || !ours_known;
-            int take = s_mtime > ours_mtime || (tie && !both);
+            int take = (s_mtime > ours_mtime || (tie && !both)) &&
+                       !is_blank(r.src);     /* (nothing in it to take) */
             fe_evt("save_sync_conflict save=\"%s\" src=\"%s\" ours_changed=%d "
                    "src_mtime=%ld ours_mtime=%ld take=%s", save_path, r.src,
                    ours_changed, s_mtime, ours_mtime,
@@ -740,12 +807,14 @@ static void save_sync_game_start_locked(const char *save_path, char *note, size_
                if (a == 0 && c == 0)
                {
                   if (note)
-                     snprintf(note, cap, "Both saves changed at the same time - "
-                              "kept both, copies are in backups, nothing overwritten");
+                     snprintf(note, cap, tx("app.sync_both",
+                        "Both saves changed at the same time - "
+                              "kept both, copies are in backups, nothing overwritten"));
                }
                else
-                  note_fail(note, cap, "Both saves changed at the same time and "
-                            "could not be backed up");
+                  note_fail(note, cap, tx("app.sync_both_failed",
+                     "Both saves changed at the same time and "
+                            "could not be backed up"));
             }
             else if (take)
             {
@@ -753,8 +822,9 @@ static void save_sync_game_start_locked(const char *save_path, char *note, size_
                                &ours_crc) != 0)
                {
                   deferred = 1;
-                  note_fail(note, cap, "A newer RetroArch save was not used: "
-                            "yours could not be backed up");
+                  note_fail(note, cap, tx("app.sync_ra_newer_not_used",
+                     "A newer RetroArch save was not used: "
+                            "yours could not be backed up"));
                }
                else if (copy_over(r.src, save_path, s_crc) == 0)
                {
@@ -767,15 +837,17 @@ static void save_sync_game_start_locked(const char *save_path, char *note, size_
                   ours_crc = s_crc;
                   if (note)
                      snprintf(note, cap,
-                              "Newer save from RetroArch used - kept in sync");
+                              tx("app.sync_ra_newer",
+                                 "Newer save from RetroArch used - kept in sync"));
                }
                else
                {
                   deferred = 1;
                   fe_evt("save_sync copy from source FAILED src=\"%s\"", r.src);
                   if (note)
-                     snprintf(note, cap, "RetroArch's newer save could not be "
-                              "copied - nothing was overwritten (%s)", g_berr);
+                     snprintf(note, cap, tx("app.sync_copy_failed",
+                        "RetroArch's newer save could not be "
+                              "copied - nothing was overwritten (%s)"), g_berr);
                }
             }
             else
@@ -784,8 +856,9 @@ static void save_sync_game_start_locked(const char *save_path, char *note, size_
                                &s_crc) != 0)
                {
                   deferred = 1;      /* RetroArch's file is left alone */
-                  note_fail(note, cap, "RetroArch's older save could not be "
-                            "backed up");
+                  note_fail(note, cap, tx("app.sync_ra_older_no_backup",
+                     "RetroArch's older save could not be "
+                            "backed up"));
                }
                else
                {
@@ -796,17 +869,21 @@ static void save_sync_game_start_locked(const char *save_path, char *note, size_
                   r.sync_crc = 0;          /* bring RetroArch's file up to date */
                   if (note)
                      snprintf(note, cap,
-                              "Your save here is newer - RetroArch's old one is in backups");
+                              tx("app.sync_ours_newer",
+                                 "Your save here is newer - RetroArch's old one is in backups"));
                }
             }
          }
          else if (src_changed)
          {
-            /* the source holds what we hold: just note it */
+            /* the source holds what we hold (our write reached it, a power
+             * cut kept the record from saying so): just note it */
             r.src_size = s_size;
             r.src_mtime = s_mtime;
             r.src_crc = s_crc;
             r.src_ours = 0;
+            if (s_size > 0)
+               r.sync_crc = ours_crc;
          }
       }
    }
@@ -815,13 +892,16 @@ static void save_sync_game_start_locked(const char *save_path, char *note, size_
    {
       /* A file the app did not write: one copy before it is saved over.  If
        * the copy cannot be made, the record keeps "not known" so the next
-       * start tries again. */
+       * start tries again.  RetroArch's file may be the only one with the
+       * save that was here before: it is kept too before it is written over. */
+      r.src_ours = 0;
       if (backup_file(save_path, have && r.our_crc ? "changed outside the app"
                                                   : "first time the app uses this save",
                       &ours_crc) == 0)
          r.our_crc = ours_crc;
       else
-         note_fail(note, cap, "Your save could not be backed up");
+         note_fail(note, cap, tx("app.sync_ours_no_backup",
+            "Your save could not be backed up"));
    }
    (void)rec_put(&r);
    /* RetroArch's file is behind this one (a save made with sync off, or a
@@ -835,7 +915,8 @@ static void save_sync_game_start_locked(const char *save_path, char *note, size_
          if (rc == 0)
             (void)rec_put(&r);
          else if (rc == -2)
-            note_fail(note, cap, "RetroArch's save could not be backed up");
+            note_fail(note, cap, tx("app.sync_ra_no_backup",
+               "RetroArch's save could not be backed up"));
       }
    }
 }
@@ -844,6 +925,7 @@ void save_sync_game_start(const char *save_path, char *note, size_t cap)
 {
    ss_lock();
    save_sync_game_start_locked(save_path, note, cap);
+   note_whole(note, cap);
    ss_unlock();
 }
 
@@ -1028,11 +1110,71 @@ static int same_save(const char *a, const char *b)
       fclose(fb);
    if (!same)
       return 0;
-   if (sa - cmp > 64 && has_data_between(a, cmp, sa))
+   /* (a save taken with its trailer has those bytes inside our longer image) */
+   if (sa - cmp > 64 && has_data_between(a, sb - cmp <= 64 ? sb : cmp, sa))
       return 0;
-   if (sb - cmp > 64 && has_data_between(b, cmp, sb))
+   if (sb - cmp > 64 && has_data_between(b, sa - cmp <= 64 ? sa : cmp, sb))
       return 0;
    return 1;
+}
+
+/* Is `src`, a file of another length, what sync_out makes of `save`: the save's
+ * bytes as far as both go (what follows is the source's own)? */
+static int holds_save(const char *src, const char *save)
+{
+   unsigned char x[SS_CHUNK], y[SS_CHUNK];
+   long ss = 0, sv = 0, i, n;
+   FILE *a, *b;
+   int same;
+   if (stat_file(src, &ss, NULL) != 0 || stat_file(save, &sv, NULL) != 0)
+      return 0;
+   n = core_len(ss) < core_len(sv) ? core_len(ss) : core_len(sv);
+   if (ss == sv || n < 128 || (sv > ss && has_data_between(save, ss, sv)))
+      return 0;
+   a = fopen(src, "rb");
+   b = fopen(save, "rb");
+   same = a && b;
+   for (i = 0; same && i < n; )
+   {
+      size_t want = (size_t)(n - i > (long)sizeof(x) ? (long)sizeof(x) : n - i);
+      same = fread(x, 1, want, a) == want && fread(y, 1, want, b) == want &&
+             !memcmp(x, y, want);
+      i += (long)want;
+   }
+   if (a)
+      fclose(a);
+   if (b)
+      fclose(b);
+   return same;
+}
+
+/* A save nobody has saved in: all 0xFF or all 0x00 (a clock trailer aside). */
+static int is_blank(const char *p)
+{
+   unsigned char b[SS_CHUNK];
+   long size = 0, pos = 0;
+   int first = -1, blank = 1;
+   FILE *f;
+   if (stat_file(p, &size, NULL) != 0 || !(f = fopen(p, "rb")))
+      return 0;
+   size = core_len(size);
+   while (blank && pos < size)
+   {
+      size_t want = (size_t)(size - pos > (long)sizeof(b) ? (long)sizeof(b) : size - pos);
+      size_t n = fread(b, 1, want, f), i;
+      if (!n)
+      {
+         blank = 0;                    /* cannot tell */
+         break;
+      }
+      if (first < 0)
+         first = b[0];
+      for (i = 0; i < n && blank; i++)
+         blank = b[i] == first && (first == 0xFF || first == 0);
+      pos += (long)n;
+   }
+   fclose(f);
+   return blank;
 }
 
 /* An existing RetroArch file of this game, wherever RetroArch could have put
@@ -1206,9 +1348,21 @@ static void export_recover(const char *t)
    }
    if (snprintf(a, sizeof(a), "%s.old", t) < (int)sizeof(a) && exists(a))
    {
-      if (!exists(t) && rename(a, t) == 0)
+      if (absent(t) && rename(a, t) == 0)
          fe_evt("save_export put back \"%s\" (a replacement was cut short)", t);
    }
+}
+
+/* The one-time "Save is now also at <path>", kept for save_sync_take_note. */
+static const char *g_also_key, *g_also_en;
+static char g_also[SS_PATH];
+
+static void note_also(char *note, size_t cap, const char *key, const char *en, const char *path)
+{
+   g_also_key = key;
+   g_also_en = en;
+   snprintf(g_also, sizeof(g_also), "%.*s", (int)sizeof(g_also) - 1, path);
+   snprintf(note, cap, tx(key, en), g_also);
 }
 
 static int save_sync_heal_game_locked(const char *save_path, const char *rom_path,
@@ -1284,7 +1438,17 @@ static int save_sync_heal_game_locked(const char *save_path, const char *rom_pat
    rule = pick_target(save_path, rom_path, rom_dir, stem, kind, &cfg, target, sizeof(target));
    if (strcmp(target, save_path))
       export_recover(target);
-   if (find_foreign(save_path, rom_dir, stem, kind, &cfg, found, sizeof(found)))
+   have = find_foreign(save_path, rom_dir, stem, kind, &cfg, found, sizeof(found));
+   if (!have && strcmp(target, save_path) && !absent(target))
+   {
+      /* the name a new copy would get is taken (Game.sav of another emulator
+       * beside a Game Boy game; a card that did not answer above): the same
+       * rules, never simply written over */
+      if (set_path(found, target) != 0)
+         return -1;
+      have = 1;
+   }
+   if (have)
    {
       long f_size = 0, f_mtime = 0;
       uint32_t f_crc = 0;
@@ -1306,13 +1470,14 @@ static int save_sync_heal_game_locked(const char *save_path, const char *rom_pat
                 "RetroArch's file is the same save: linked, nothing written", NULL);
          return 2;
       }
-      if (f_mtime >= ours_mtime)
+      if (f_mtime >= ours_mtime || (r.flags & SSF_IMPORTED))
       {
          int a = backup_file(save_path, "RetroArch has a different save of this game", &ours_crc);
          int c = backup_file(found, "RetroArch has a different save of this game", &f_crc);
          if (a != 0 || c != 0)
          {
-            note_fail(note, cap, "Your save and RetroArch's differ and could not be backed up");
+            note_fail(note, cap, tx("app.sync_differ_failed",
+               "Your save and RetroArch's differ and could not be backed up"));
             census(save_path, kind, ours_len, ours_crc, found, NULL, "FAILED",
                    "no verified backup: retry at the next start", NULL);
             return -1;
@@ -1320,9 +1485,11 @@ static int save_sync_heal_game_locked(const char *save_path, const char *rom_pat
          r.our_crc = ours_crc;
          put_flags(&r, SSF_HEALED | SSF_CONFLICT);
          if (note)
-            snprintf(note, cap, "Your save here and RetroArch's save (%s) differ - "
-                     "both kept, nothing overwritten", found);
+            snprintf(note, cap, tx("app.sync_differ",
+               "Your save here and RetroArch's save (%s) differ - "
+                     "both kept, nothing overwritten"), found);
          census(save_path, kind, ours_len, ours_crc, found, NULL, "both",
+                r.flags & SSF_IMPORTED ? "this one was imported and differs" :
                 f_mtime > ours_mtime ? "RetroArch's is newer and differs" :
                                        "same time and different", NULL);
          return 3;
@@ -1339,8 +1506,9 @@ static int save_sync_heal_game_locked(const char *save_path, const char *rom_pat
             r.flags |= SSF_HEALED;
             (void)rec_put(&r);
             if (note)
-               snprintf(note, cap, "Save is now also at %s, RetroArch can use it "
-                        "(its older one is in backups)", found);
+               note_also(note, cap, "app.sync_now_also_older",
+                         "Save is now also at %s, RetroArch can use it "
+                         "(its older one is in backups)", found);
             census(save_path, kind, ours_len, ours_crc, found, found, "kept", "-", NULL);
             return 1;
          }
@@ -1354,15 +1522,17 @@ static int save_sync_heal_game_locked(const char *save_path, const char *rom_pat
                r.our_crc = ours_crc;
                put_flags(&r, SSF_HEALED | SSF_CONFLICT);
                if (note)
-                  snprintf(note, cap, "Your save here and RetroArch's save (%s) differ "
-                           "- both kept, nothing overwritten", found);
+                  snprintf(note, cap, tx("app.sync_differ",
+                     "Your save here and RetroArch's save (%s) differ "
+                           "- both kept, nothing overwritten"), found);
             }
             census(save_path, kind, ours_len, ours_crc, found, NULL,
                    a == 0 && c == 0 ? "both" : "FAILED", "the files do not fit each other", NULL);
             return 3;
          }
          if (rc == -2)
-            note_fail(note, cap, "RetroArch's save could not be backed up");
+            note_fail(note, cap, tx("app.sync_ra_no_backup",
+               "RetroArch's save could not be backed up"));
          census(save_path, kind, ours_len, ours_crc, found, NULL, rc == -2 ? "FAILED" : "none",
                 rc == -2 ? "no verified backup: retry at the next start"
                          : "write failed: retry at the next start", NULL);
@@ -1380,7 +1550,8 @@ static int save_sync_heal_game_locked(const char *save_path, const char *rom_pat
    ensure_parent(target);
    if (copy_over(save_path, target, ours_crc) != 0)
    {
-      note_fail(note, cap, "A copy of your save for RetroArch could not be written");
+      note_fail(note, cap, tx("app.sync_ra_copy_failed",
+         "A copy of your save for RetroArch could not be written"));
       fe_evt("save_export FAILED target=\"%s\" rule=%s err=\"%s\"", target, rule, g_berr);
       census(save_path, kind, ours_len, ours_crc, NULL, NULL, NULL,
              "write failed: nothing changed, retry at the next start", NULL);
@@ -1396,7 +1567,8 @@ static int save_sync_heal_game_locked(const char *save_path, const char *rom_pat
    r.flags |= SSF_HEALED;
    (void)rec_put(&r);
    if (note)
-      snprintf(note, cap, "Save is now also at %s, RetroArch can use it", target);
+      note_also(note, cap, "app.sync_now_also",
+                "Save is now also at %s, RetroArch can use it", target);
    fe_evt("save_export ok target=\"%s\" rule=%s", target, rule);
    census(save_path, kind, ours_len, ours_crc, NULL, target, "-", NULL, rule);
    return 1;
@@ -1408,6 +1580,7 @@ int save_sync_heal_game(const char *save_path, const char *rom_path, int kind,
    int rc;
    ss_lock();
    rc = save_sync_heal_game_locked(save_path, rom_path, kind, note, cap);
+   note_whole(note, cap);
    ss_unlock();
    return rc;
 }
@@ -1511,7 +1684,8 @@ int save_sync_take_note(char *note, size_t cap)
       ss_unlock();
       return 0;
    }
-   snprintf(note, cap, "%s", g_late_note);
+   snprintf(note, cap, tx(g_also_key, g_also_en), g_also);
+   note_whole(note, cap);
    g_late_note[0] = 0;
    ss_unlock();
    return 1;
@@ -1541,7 +1715,8 @@ static int save_sync_export_now_locked(const char *save_path, const char *rom_pa
        crc_file(save_path, &ours_crc, &ours_len) != 0 || ours_len <= 0)
    {
       if (note && cap)
-         snprintf(note, cap, "This game has no save yet");
+         snprintf(note, cap, tx("app.sync_export_no_save",
+            "This game has no save yet"));
       return -1;
    }
    ra_cfg_read(&cfg);
@@ -1553,7 +1728,8 @@ static int save_sync_export_now_locked(const char *save_path, const char *rom_pa
       else if ((owner = gb_sav_owner(rom_path, rom_dir, stem)) != NULL)
       {
          if (note && cap)
-            snprintf(note, cap, "%s.sav belongs to the %s game of the same name",
+            snprintf(note, cap, tx("app.sync_export_owned",
+               "%s.sav belongs to the %s game of the same name"),
                      stem, owner);
          return -1;
       }
@@ -1573,7 +1749,8 @@ static int save_sync_export_now_locked(const char *save_path, const char *rom_pa
    if (!strcmp(target, save_path))
    {
       if (note && cap)
-         snprintf(note, cap, "The save is already a plain file: %s", target);
+         snprintf(note, cap, tx("app.sync_export_plain",
+            "The save is already a plain file: %s"), target);
       return 0;
    }
    export_recover(target);
@@ -1582,13 +1759,15 @@ static int save_sync_export_now_locked(const char *save_path, const char *rom_pa
       if (t_crc == ours_crc && t_size == ours_len)
       {
          if (note && cap)
-            snprintf(note, cap, "Already there: %s", target);
+            snprintf(note, cap, tx("app.sync_export_already",
+               "Already there: %s"), target);
          return 0;
       }
       if (backup_file(target, "replaced by Export save", &t_crc) != 0)
       {
          if (note && cap)
-            snprintf(note, cap, "Not exported: the file there could not be backed up (%s)", g_berr);
+            snprintf(note, cap, tx("app.sync_export_no_backup",
+               "Not exported: the file there could not be backed up (%s)"), g_berr);
          return -1;
       }
    }
@@ -1596,7 +1775,8 @@ static int save_sync_export_now_locked(const char *save_path, const char *rom_pa
    if (copy_over(save_path, target, ours_crc) != 0)
    {
       if (note && cap)
-         snprintf(note, cap, "Not exported (%s) - nothing was changed", g_berr);
+         snprintf(note, cap, tx("app.sync_export_failed",
+            "Not exported (%s) - nothing was changed"), g_berr);
       return -1;
    }
    if (dest == SS_DEST_RETROARCH)
@@ -1619,7 +1799,8 @@ static int save_sync_export_now_locked(const char *save_path, const char *rom_pa
    fe_evt("save_export ok target=\"%s\" rule=manual bytes=%ld crc=%08x", target, ours_len,
           (unsigned)ours_crc);
    if (note && cap)
-      snprintf(note, cap, "Saved a plain copy: %s", target);
+      snprintf(note, cap, tx("app.sync_export_ok",
+         "Saved a plain copy: %s"), target);
    return 0;
 }
 
@@ -1630,8 +1811,448 @@ int save_sync_export_now(const char *save_path, const char *rom_path, int kind,
    ss_lock();
    rc = save_sync_export_now_locked(save_path, rom_path, kind, dest, where, wcap,
                                     note, cap);
+   note_whole(note, cap);
    ss_unlock();
    return rc;
+}
+
+/* ---- a save from another emulator (save_sync.h) ---------------------------- */
+#define SS_IMPORT_MAX (256L * 1024L)
+#define SS_LOAD_TAIL  (64L * 1024L)    /* fe_host refuses a save with more after its image */
+
+typedef struct
+{
+   const char *skip;                   /* the game's own save */
+   int  have;                          /* ...and it exists */
+   uint32_t own_crc;                   /* an earlier save of ours, as we last
+                                        * wrote it for RetroArch (0 = none) */
+   long min, max;                      /* sizes the game's core can load */
+   char path[SS_PATH];
+   long mtime;
+   int  from, same;
+} ss_pick;
+
+/* Take `p` if it is a plausible save.  `newest`: only over an older pick. */
+static void consider(ss_pick *k, const char *p, int from, int newest)
+{
+   long size = 0, mtime = 0;
+   uint32_t crc;
+   if ((!newest && k->path[0]) || !strcmp(p, k->skip) ||
+       stat_file(p, &size, &mtime) != 0 || size < k->min || size > k->max ||
+       strlen(p) >= SS_PATH)
+      return;
+   if (k->have && (same_save(k->skip, p) ||
+                   (k->own_crc && crc_file(p, &crc, NULL) == 0 && crc == k->own_crc)))
+   {
+      k->same = 1;
+      return;
+   }
+   if ((k->path[0] && mtime <= k->mtime) || is_blank(p))
+      return;
+   snprintf(k->path, sizeof(k->path), "%s", p);
+   k->mtime = mtime;
+   k->from = from;
+}
+
+/* The sizes that can be this game's save: a file fe_host would refuse to load
+ * (a GBA game's 128 KB for an 8 KB Game Boy cartridge) leaves the game with no
+ * saving at all. */
+static void size_limits(ss_pick *k, const char *rom_path, int kind)
+{
+   static const long ram[] = { 0, 2048, 8192, 32768, 131072, 65536 };
+   const char *dot = strrchr(rom_path, '.');
+   unsigned char h[0x150];
+   FILE *f;
+   k->min = kind == SS_KIND_GBA ? 512 : 128;
+   k->max = kind == SS_KIND_GBA ? 131072 + SS_LOAD_TAIL : SS_IMPORT_MAX;
+   if (kind != SS_KIND_GB && kind != SS_KIND_GBC)
+      return;
+   k->max = 131072 + SS_LOAD_TAIL;
+   if (!dot || (strcasecmp(dot, ".gb") && strcasecmp(dot, ".gbc")) ||
+       !(f = fopen(rom_path, "rb")))
+      return;                          /* (an archive: the header is not at hand) */
+   if (fread(h, 1, sizeof(h), f) == sizeof(h) && h[0x149] < 6)
+      k->max = ram[h[0x149]] + SS_LOAD_TAIL;
+   fclose(f);
+}
+
+/* Emu4Vita++'s cores by console: <root>/<core>/savefiles/<game>/<game>.srm */
+static const char *const k_e4v_gba[] = { "gpSP", "mGBA", "VBANext", NULL };
+static const char *const k_e4v_gb[] = { "Gambatte", "TGBDual", "mGBA", NULL };
+static const char *const k_e4v_nes[] = { "FCEUmm", "Nestopia", NULL };
+static const char *const k_e4v_ws[] = { "MednafenWswan", NULL };
+
+/* `waiting`: only <data>/import/ */
+static void import_search(ss_pick *k, const char *rom_path, int kind, int waiting)
+{
+   char rom_dir[SS_PATH], stem[SS_PATH], p[SS_PATH * 2], e4v[SS_PATH + 24];
+   const char *bn, *const *sub = subs_for(kind), *const *core;
+   const char *bases[2];
+   ra_cfg cfg;
+   int i, b;
+
+   if (rom_parts(rom_path, rom_dir, sizeof(rom_dir), stem, sizeof(stem)) != 0)
+      return;
+   size_limits(k, rom_path, kind);
+   bn = rom_path + strlen(rom_dir);
+   /* 1. import/: the whole name first, it is the most exact */
+   for (i = 0; i < 4; i++)
+      if (snprintf(p, sizeof(p), "%s/import/%s.%s", g_root, i < 2 ? bn : stem,
+                   i & 1 ? "srm" : "sav") < (int)sizeof(p))
+         consider(k, p, SS_FROM_IMPORT, 0);
+   if (k->path[0] || k->same || waiting)
+      return;
+   /* 2. beside the game; Game.sav is a .gba's (or an archive's) when one is
+    * there */
+   if (snprintf(p, sizeof(p), "%s%s.srm", rom_dir, stem) < (int)sizeof(p))
+      consider(k, p, SS_FROM_GAMEDIR, 0);
+   if (kind == SS_KIND_GB || kind == SS_KIND_GBC)
+   {
+      static const char *const owner[] = { ".gba", ".zip", ".7z" };
+      int owned = 0;
+      for (i = 0; i < 3; i++)
+         if (snprintf(p, sizeof(p), "%s%s%s", rom_dir, stem, owner[i]) >= (int)sizeof(p) ||
+             (exists(p) && strcasecmp(p, rom_path) != 0))
+            owned = 1;
+      if (!owned && snprintf(p, sizeof(p), "%s%s.sav", rom_dir, stem) < (int)sizeof(p))
+         consider(k, p, SS_FROM_GAMEDIR, 0);
+   }
+   if (k->path[0])
+      return;
+   /* 3. the newest of the other emulators' */
+   ra_cfg_read(&cfg);
+   bases[0] = g_ra;
+   bases[1] = cfg.dir[0] && strcmp(cfg.dir, g_ra) ? cfg.dir : NULL;
+   for (b = 0; b < 2; b++)
+      for (i = 0; bases[b] && sub[i]; i++)
+         if (snprintf(p, sizeof(p), "%s%s/%s.srm", bases[b], sub[i], stem) < (int)sizeof(p))
+            consider(k, p, SS_FROM_RETROARCH, 1);
+#ifdef __vita__
+   snprintf(e4v, sizeof(e4v), "ux0:data/EMU4VITAPLUS");
+#else
+   snprintf(e4v, sizeof(e4v), "%s/EMU4VITAPLUS", g_root);
+#endif
+   core = kind == SS_KIND_GBA ? k_e4v_gba :
+          kind == SS_KIND_GB || kind == SS_KIND_GBC ? k_e4v_gb :
+          kind == SS_KIND_NES ? k_e4v_nes :
+          kind == SS_KIND_WSWAN ? k_e4v_ws : NULL;
+   for (i = 0; core && core[i]; i++)
+      if (snprintf(p, sizeof(p), "%s/%s/savefiles/%s/%s.srm", e4v, core[i], stem, stem) < (int)sizeof(p))
+         consider(k, p, SS_FROM_EMU4VITA, 1);
+}
+
+/* 1 = found, 2 = only the same save, 0 = none; `older` = ours has a later date */
+static int import_find_locked(const char *save_path, const char *rom_path, int kind,
+                              int waiting, char *out, size_t cap, int *from, int *older)
+{
+   ss_pick k;
+   ss_rec r;
+   long mtime = 0;
+   memset(&k, 0, sizeof(k));
+   if (out && cap)
+      out[0] = 0;
+   if (!save_path || !rom_path || !g_root[0])
+      return 0;
+   k.skip = save_path;
+   k.have = exists(save_path);
+   if (k.have && !waiting && rec_get(save_path, &r) && r.src_ours)
+      k.own_crc = r.src_crc;
+   import_search(&k, rom_path, kind, waiting);
+   if (!k.path[0])
+      return k.same ? 2 : 0;
+   if (out && cap)
+      snprintf(out, cap, "%s", k.path);
+   if (from)
+      *from = k.from;
+   if (older)
+      *older = k.have && stat_file(save_path, NULL, &mtime) == 0 && k.mtime < mtime;
+   return 1;
+}
+
+int save_sync_import_find(const char *save_path, const char *rom_path, int kind,
+                          char *out, size_t cap, int *from)
+{
+   int rc;
+   ss_lock();
+   rc = import_find_locked(save_path, rom_path, kind, 0, out, cap, from, NULL);
+   ss_unlock();
+   return rc;
+}
+
+int save_sync_import_waiting(const char *save_path, const char *rom_path, int kind)
+{
+   int rc;
+   ss_lock();
+   rc = import_find_locked(save_path, rom_path, kind, 1, NULL, 0, NULL, NULL);
+   ss_unlock();
+   return rc == 1;
+}
+
+void save_sync_imported(const char *save_path)
+{
+   ss_rec r;
+   ss_lock();
+   memset(&r, 0, sizeof(r));
+   snprintf(r.save, sizeof(r.save), "%s", save_path);
+   r.flags = SSF_IMPORTED;
+   (void)rec_put(&r);
+   ss_unlock();
+}
+
+/* <data>/import/pending/<save's name>.<CRC of its path>, and .from beside it */
+static int pending_path(const char *save_path, const char *tail, char *out, size_t cap)
+{
+   const char *bn = strrchr(save_path, '/');
+   bn = bn ? bn + 1 : save_path;
+   return snprintf(out, cap, "%s/import/pending/%s.%08x%s", g_root, bn,
+                   (unsigned)fe_crc32(0, (const unsigned char *)save_path,
+                                      strlen(save_path)), tail) < (int)cap ? 0 : -1;
+}
+
+/* The staged import is dealt with (or given up).  It must not be there at a
+ * later start, over progress made since: a card that will not delete it
+ * empties it, and one that did not answer is asked again when the game has
+ * written its next save (app_battery_written). */
+static int g_drop_due;
+
+static void pending_drop(const char *data, const char *meta)
+{
+   long size = 0;
+   FILE *f;
+   remove(data);
+   if (!absent(data) && (f = fopen(data, "wb")) != NULL)
+      fclose(f);
+   remove(meta);
+   g_drop_due = !absent(data) && (stat_file(data, &size, NULL) != 0 || size > 0);
+}
+
+/* `path` out of the way as <path><tail>, <tail>2, ...: the first name nothing
+ * has, so an earlier one is never deleted.  0 = moved. */
+static int move_aside(const char *path, const char *tail)
+{
+   char to[SS_PATH * 2];
+   int i;
+   for (i = 1; i < 100; i++)
+   {
+      char n[8] = "";
+      if (i > 1)
+         snprintf(n, sizeof(n), "%d", i);
+      if (snprintf(to, sizeof(to), "%s%s%s", path, tail, n) >= (int)sizeof(to))
+         break;
+      if (absent(to))
+         return rename(path, to) == 0 ? 0 : -1;
+   }
+   return -1;
+}
+
+int save_sync_import_retire(const char *path)
+{
+   return move_aside(path, ".imported");
+}
+
+/* A write of the save that was cut short left it as .old (or, a share's, as
+ * .bak): put it back first, as fe_host does when it loads (save_recover_bak).
+ * 1 = there is a save, 0 = there is none, -1 = the card did not say. */
+static int save_put_back(const char *p)
+{
+   static const char *const side[] = { ".old", ".bak" };
+   char a[SS_PATH * 2];
+   int i;
+   if (exists(p))
+      return 1;
+   if (!absent(p))
+      return -1;
+   for (i = 0; i < 2; i++)
+   {
+      if (snprintf(a, sizeof(a), "%s%s", p, side[i]) >= (int)sizeof(a))
+         return -1;
+      if (absent(a))
+         continue;
+      return rename(a, p) == 0 && exists(p) ? 1 : -1;
+   }
+   return 0;
+}
+
+int save_sync_import_stage(const char *save_path, const char *rom_path, int kind,
+                           char *note, size_t cap)
+{
+   char src[SS_PATH], data[SS_PATH * 2], meta[SS_PATH * 2], dir[SS_PATH + 24];
+   uint32_t crc;
+   long size;
+   int rc, from = 0, older = 0, ok;
+   FILE *f;
+
+   if (note && cap)
+      note[0] = 0;
+   ss_lock();
+   if (!save_path || !g_root[0] ||
+       pending_path(save_path, "", data, sizeof(data)) != 0 ||
+       pending_path(save_path, ".from", meta, sizeof(meta)) != 0)
+   {
+      ss_unlock();
+      return -1;
+   }
+   if (stat_file(data, &size, NULL) == 0 && size > 0)
+   {
+      /* the second press takes the first one back */
+      pending_drop(data, meta);
+      if (note && cap)
+         snprintf(note, cap, "%s", tx("app.import_undone", "Import undone: your save stays"));
+      fe_evt("save_import_stage undone save=\"%s\"", save_path);
+      ss_unlock();
+      return 3;
+   }
+   rc = import_find_locked(save_path, rom_path, kind, 0, src, sizeof(src), &from, &older);
+   if (rc != 1)
+   {
+      if (note && cap)
+         snprintf(note, cap, "%s", rc == 2
+                  ? tx("app.import_same", "That save is the same as yours")
+                  : tx("app.import_none", "No other save found. Put one in import/"));
+      ss_unlock();
+      return rc;
+   }
+   snprintf(dir, sizeof(dir), "%s/import", g_root);
+   ensure_dir(dir);
+   snprintf(dir, sizeof(dir), "%s/import/pending", g_root);
+   ensure_dir(dir);
+   ok = crc_file(src, &crc, &size) == 0;
+   if (ok)
+   {
+      f = fopen(meta, "wb");
+      ok = f && fprintf(f, "%d\n%s\n", from, src) > 0;
+      if (f && fclose(f) != 0)
+         ok = 0;
+   }
+   ok = ok && copy_over(src, data, crc) == 0;
+   if (!ok)
+      pending_drop(data, meta);
+   if (note && cap)
+      snprintf(note, cap, "%s", !ok
+               ? tx("app.import_failed", "Import failed: your save is unchanged")
+               : older ? tx("app.import_staged_old", "OLDER save found, used at next start. X: undo")
+                       : tx("app.import_staged", "Save found, used at next start. X: undo"));
+   fe_evt("save_import_stage ok=%d from=%d older=%d src=\"%s\"", ok, from, older, src);
+   ss_unlock();
+   return ok ? 1 : -1;
+}
+
+/* The steps are in this order so that a power cut between any two is finished
+ * by the next start: the staged file goes last, and while it is there a save
+ * that already holds it is not backed up or copied again. */
+int save_sync_import_apply(const char *save_path, const char *resume_path,
+                           char *note, size_t cap)
+{
+   char data[SS_PATH * 2], meta[SS_PATH * 2], src[SS_PATH + 8];
+   uint32_t crc = 0, ours = 0, c = 0;
+   long size = 0, ours_size = 0, sz = 0, mt = 0;
+   int from = SS_FROM_IMPORT, ok, had, done = 0;
+   FILE *f;
+   ss_rec r;
+
+   if (note && cap)
+      note[0] = 0;
+   ss_lock();
+   g_drop_due = 0;                     /* (it was about the game before) */
+   if (!save_path || !g_root[0] ||
+       pending_path(save_path, "", data, sizeof(data)) != 0 ||
+       pending_path(save_path, ".from", meta, sizeof(meta)) != 0 ||
+       absent(data) || (stat_file(data, &size, NULL) == 0 && size == 0))
+   {
+      ss_unlock();
+      return 0;
+   }
+   src[0] = 0;
+   if ((f = fopen(meta, "rb")) != NULL)
+   {
+      char line[SS_PATH + 8];
+      if (fgets(line, sizeof(line), f))
+         from = atoi(line);
+      if (fgets(line, sizeof(line), f))
+      {
+         line[strcspn(line, "\r\n")] = 0;
+         snprintf(src, sizeof(src), "%s", line);
+      }
+      fclose(f);
+   }
+   had = save_put_back(save_path);
+   ok = had >= 0 && crc_file(data, &crc, &size) == 0 && size > 0 && size <= SS_IMPORT_MAX;
+   if (ok && had)
+   {
+      ok = crc_file(save_path, &ours, &ours_size) == 0;
+      done = ok && ours == crc && ours_size == size;
+      if (ok && !done)
+         ok = backup_file(save_path, "replaced by an imported save", &ours) == 0;
+   }
+   if (ok && !done)
+      ok = copy_over(data, save_path, crc) == 0;
+   if (ok)
+   {
+      size_t n = strlen(src);
+      /* "Continue" is a moment of the old save (a Game Boy state holds the
+       * cartridge RAM and would put it back): kept aside.  Its .old is what a
+       * cut write left, and would be taken for it */
+      if (resume_path && resume_path[0])
+      {
+         char old[SS_PATH * 2];
+         if (!absent(resume_path) && move_aside(resume_path, ".pre-import") != 0)
+            fe_evt("save_import_apply continue_kept path=\"%s\"", resume_path);
+         if (snprintf(old, sizeof(old), "%s.old", resume_path) < (int)sizeof(old) &&
+             !absent(old))
+            (void)move_aside(old, ".pre-import");
+      }
+      if (!rec_get(save_path, &r))
+      {
+         memset(&r, 0, sizeof(r));
+         snprintf(r.save, sizeof(r.save), "%s", save_path);
+      }
+      r.our_crc = crc;
+      if ((from == SS_FROM_RETROARCH || from == SS_FROM_GAMEDIR) && n > 4 &&
+          !strcasecmp(src + n - 4, ".srm") &&
+          crc_file(src, &c, &sz) == 0 && c == crc && stat_file(src, NULL, &mt) == 0 &&
+          set_path(r.src, src) == 0)
+      {
+         r.sync_crc = crc;
+         r.flags = SSF_HEALED;
+      }
+      else
+      {
+         /* a linked file gets this save, whatever the two dates say; what is
+          * in it now is kept first (src_ours) */
+         r.sync_crc = 0;
+         if (r.src[0] && (crc_file(r.src, &c, &sz) != 0 ||
+                          stat_file(r.src, NULL, &mt) != 0))
+         {
+            c = r.src_crc;
+            sz = r.src_size;
+            mt = r.src_mtime;
+         }
+         if (!(r.flags & SSF_HEALED))
+            r.flags |= SSF_IMPORTED;
+      }
+      if (r.src[0])
+      {
+         r.src_crc = c;
+         r.src_size = sz;
+         r.src_mtime = mt;
+         r.src_ours = 0;
+      }
+      (void)rec_put(&r);
+      if (from == SS_FROM_IMPORT && src[0] && file_is(src, crc, size))
+         (void)save_sync_import_retire(src);
+   }
+   /* put in place now or not at all: never at a later start, over what has
+    * been played since */
+   pending_drop(data, meta);
+   if (note && cap)
+      snprintf(note, cap, "%s", !ok
+               ? tx("app.import_not_used", "Import not possible: your save is unchanged")
+               : had ? tx("app.import_used", "Imported save in use. Old one is in backups")
+                     : tx("app.import_used_new", "Imported save in use"));
+   fe_evt("save_import_apply ok=%d had=%d done=%d size=%ld crc=%08x src=\"%s\"%s%s", ok, had,
+          done, size, (unsigned)crc, src, ok ? "" : " err=", ok ? "" : g_berr);
+   ss_unlock();
+   return ok ? 1 : -1;
 }
 
 static void app_battery_written_locked(const char *save_path)
@@ -1641,6 +2262,13 @@ static void app_battery_written_locked(const char *save_path)
    long len = 0;
    int have;
 
+   if (g_drop_due && save_path)
+   {
+      char data[SS_PATH * 2], meta[SS_PATH * 2];
+      if (pending_path(save_path, "", data, sizeof(data)) == 0 &&
+          pending_path(save_path, ".from", meta, sizeof(meta)) == 0)
+         pending_drop(data, meta);
+   }
    if (!save_path || !g_root[0] || crc_file(save_path, &crc, &len) != 0)
       return;
    have = rec_get(save_path, &r);
@@ -1661,9 +2289,11 @@ static void app_battery_written_locked(const char *save_path)
        !strcmp(g_ctx_save, save_path))
    {
       char n[160];
+      g_writer = 1;
       if (save_sync_heal_game_locked(save_path, g_ctx_rom, g_ctx_kind, n, sizeof(n)) == 1 &&
           n[0])
          snprintf(g_late_note, sizeof(g_late_note), "%s", n);
+      g_writer = 0;
    }
 }
 

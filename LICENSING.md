@@ -143,6 +143,21 @@ document, and started and left the same way as `snes.bin`.
   pinned commit and every local edit) have the details. No legal opinion has
   been obtained on the separate-program design.
 
+## Home Screen Icons: bubble.bin (GPL-3.0-or-later) And The Launcher
+
+`bubble.bin` is a fourth separate program of the package (`gpsp/vita/bubble/`),
+started by VitAdhoc for a moment to add or remove a game's icon and leaving the
+same way as the players. The package header it writes (`head_bin.c`) and its use
+of the system's installer are adapted from
+[VitaShell](https://github.com/TheOfficialFloW/VitaShell) (Copyright (C)
+2015-2018 TheFloW, GPL-3.0-or-later), so `bubble.bin` as a whole is under
+**GPL-3.0-or-later** (`licenses/GPL-3.0.txt`). Nothing of `head_bin.c` or
+`installer.c` is linked into `eboot.bin`, which contains GPL-2.0-only code; the
+two share only our own dual-licensed `bubble_pkg.c`. `bubble/launcher.bin`, the
+program inside every icon, is our own code (`MIT OR GPL-2.0-or-later`); it works
+the way RetroArch's content launcher does (`pkg/vita/launcher`) and holds none
+of its code.
+
 ## Online Play: Mbed TLS And The Service
 
 Version 2.0 links Mbed TLS 3.6.8 for the HTTPS client of online play. Mbed TLS

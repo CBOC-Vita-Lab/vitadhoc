@@ -195,12 +195,43 @@ defsymbl(x86_update_gba)
   jne lookup_pc
   ret                                 # otherwise, go back to caller (resume)
 
+# Only direct branches look at the cycles.  A guest that ran wild can go round
+# without one and the frame would never end, so the indirect ones look too, but
+# only when an event is 4096 cycles overdue (never in a program that works).
+#define INDIRECT_CHECK_EVENTS(mode)                                          ;\
+  cmp $-4096, REG_CYCLES                                                     ;\
+  jl indirect_event_##mode
+
+indirect_event_dual:
+  test $1, %eax
+  jz 1f
+  orl $0x20, REG_CPSR(REG_BASE)
+  jmp indirect_event_thumb
+1:
+  andl $~0x20, REG_CPSR(REG_BASE)
+indirect_event_arm:
+  and $~3, %eax
+  jmp indirect_event
+indirect_event_thumb:
+  and $~1, %eax
+indirect_event:
+  mov %eax, REG_PC(REG_BASE)
+  collapse_flags                      # update cpsr, trashes ecx and edx
+  mov REG_CYCLES, CARG1_REG
+  CALL_FUNC(update_gba)
+  test %eax, %eax                     # Bit 31 set, means new frame completed
+  js return_to_main
+  mov %eax, REG_CYCLES
+  and $0x7fff, REG_CYCLES
+  jmp lookup_pc
+
 # Perform this on an indirect branch that will definitely go to
 # ARM code, IE anything that changes the PC in ARM mode except
 # for BX and data processing to PC with the S bit set.
 
 # arg0 (always in eax): GBA address to branch to
 defsymbl(x86_indirect_branch_arm)
+  INDIRECT_CHECK_EVENTS(arm)
   mov %eax, CARG1_REG
   CALL_FUNC(block_lookup_address_arm)
   add $ADDR_SIZE_BYTES, STACK_REG    # remove current return addr
@@ -211,6 +242,7 @@ defsymbl(x86_indirect_branch_arm)
 
 # arg0 (always in eax): GBA address to branch to
 defsymbl(x86_indirect_branch_thumb)
+  INDIRECT_CHECK_EVENTS(thumb)
   mov %eax, CARG1_REG
   CALL_FUNC(block_lookup_address_thumb)
   add $ADDR_SIZE_BYTES, STACK_REG    # remove current return addr
@@ -222,6 +254,7 @@ defsymbl(x86_indirect_branch_thumb)
 
 # arg0 (always in eax): GBA address to branch to
 defsymbl(x86_indirect_branch_dual)
+  INDIRECT_CHECK_EVENTS(dual)
   mov %eax, CARG1_REG
   CALL_FUNC(block_lookup_address_dual)
   add $ADDR_SIZE_BYTES, STACK_REG    # remove current return addr
@@ -335,12 +368,37 @@ ext_store_eeprom16:
 
 # Writes to EWRAM and IWRAM must check for SMC before overwriting RAM so the
 # cold SMC handler can inspect the overwritten (prefetched) ARM instruction.
-#define smc_check_store_aligned(opsuf, addrexp, label)
+# The words of a block store before its last (store_aligned) hand a hit on to the
+# next word: see block_store_ram in arm/arm_stub.S.
+#define smc_check_store_aligned(opsuf, addrexp, label)                       ;\
+  cmp##opsuf $0, addrexp                                                     ;\
+  jne label##_block
 #define smc_check_store(opsuf, addrexp, label)                               ;\
   cmp##opsuf $0, addrexp                            /* Check SMC mirror */   ;\
   jne label
 
-#define smc_cold_store_aligned(wsize, regfn)
+#define smc_cold_store_aligned(wsize, regfn)                                 ;\
+smc_write_iwram##wsize##_block:                                              ;\
+  mov regfn(d), (IWRAM_OFF+0x8000)(REG_BASE, FULLREG(ax)) /* Actual write */ ;\
+  add $4, %eax                                                               ;\
+  test $0x8000, %eax                              /* the mark does not wrap */;\
+  jnz 1f                                                                     ;\
+  cmpl $0, IWRAM_OFF(REG_BASE, FULLREG(ax))                                  ;\
+  jne 1f                                                                     ;\
+  movl $0x00010001, IWRAM_OFF(REG_BASE, FULLREG(ax))      /* SMC_STM_MARK */ ;\
+1:                                                                           ;\
+  ret                                                                        ;\
+smc_write_ewram##wsize##_block:                                              ;\
+  mov regfn(d), EWRAM_OFF(REG_BASE, FULLREG(ax))          /* Actual write */ ;\
+  MARK_RW_EWRAM_##wsize()                                                    ;\
+  add $4, %eax                                                               ;\
+  test $0x40000, %eax                                                        ;\
+  jnz 1f                                                                     ;\
+  cmpl $0, (EWRAM_OFF+0x40000)(REG_BASE, FULLREG(ax))                        ;\
+  jne 1f                                                                     ;\
+  movl $0x00010001, (EWRAM_OFF+0x40000)(REG_BASE, FULLREG(ax))               ;\
+1:                                                                           ;\
+  ret
 #define smc_cold_store(wsize, regfn)                                         ;\
 smc_write_iwram##wsize:                                                      ;\
   mov %eax, %ecx                                                             ;\

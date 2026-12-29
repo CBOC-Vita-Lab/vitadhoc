@@ -368,7 +368,11 @@ int main(int argc, char **argv)
       }
       if ((total == expected && seen == total && !busy &&
            (strcmp(argv[5], "hold_retry") || retry_seen)) ||
-          (!strcmp(argv[5], "first") && done)) break;
+          (!strcmp(argv[5], "first") && done))
+      {
+         /* "have": failed covers are waited for as well */
+         if (strcmp(argv[5], "have") || have == expected) break;
+      }
       plat_thread_sleep_us(1000);
    }
    stopping = plat_time_us();

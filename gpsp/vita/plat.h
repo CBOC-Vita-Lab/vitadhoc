@@ -40,6 +40,17 @@ const char *plat_app_dir(void);
  * (GitHub issue #3).  0 = there is one, copied into out; -2 = there is one
  * too long for out; -1 = none. */
 int  plat_launch_param(char *out, size_t cap);
+/* 1 = this start came from another program of the package (snes.bin, md.bin,
+ * bubble.bin: their "--from-..." argument).  The launch URI is then the one the
+ * app was first started with, played already. */
+int  plat_relaunched(void);
+/* 1 = a program of the package that needs more than this one may (bubble.bin)
+ * is started once with nothing to do before a menu offers it (bubble_app.h).
+ * The twin: only with GBADHOC_DRY_RUN=1. */
+int  plat_dry_run(void);
+/* Where the system keeps installed titles: "ux0:app".  The twin: the folder
+ * in GBADHOC_FAKE_APPS, or "". */
+const char *plat_apps_dir(void);
 /* Start a separate program of this package ("snes.bin": snes/, the SNES
  * emulator, a different executable because Snes9x's licence is not
  * GPL-compatible) with one argument, a game's path.  The process is

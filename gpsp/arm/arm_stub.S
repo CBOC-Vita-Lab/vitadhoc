@@ -353,11 +353,39 @@ cheat_hook_builder(thumb)
 #define adc_probe(table, keyclr, shift)
 #endif
 
+@ Only direct branches look at the cycles.  A guest that ran wild can go round
+@ without one and the frame would never end, so the indirect ones look too, but
+@ only when an event is 4096 cycles overdue (never in a program that works).
+#define indirect_check_events(mode)                                          ;\
+  cmp reg_cycles, #4096                   /* it counts up to zero          */;\
+  bge indirect_event_##mode                                                  ;\
+
+#define indirect_event_builder(mode, bits)                                   ;\
+indirect_event_##mode:                                                       ;\
+  bic r0, r0, bits                                                           ;\
+  str r0, [reg_base, #REG_PC]                                                ;\
+  collapse_flags(r0)                                                         ;\
+  store_registers_##mode()                                                   ;\
+  b indirect_event                                                           ;\
+
+indirect_event_builder(arm, #3)
+indirect_event_builder(thumb, #1)
+
+indirect_event:
+  mvn r0, reg_cycles
+  call_c_function(update_gba)
+  cmp r0, #0
+  blt return_to_main
+  bic reg_cycles, r0, #0xF0000000
+  mvn reg_cycles, reg_cycles
+  b lookup_pc
+
 @ Input:
 @ r0: PC to branch to
 
 defsymbl(arm_indirect_branch_arm)
   save_flags()
+  indirect_check_events(arm)
   adc_probe(adc_table_arm, 0xF0000003, 2)
   call_c_function(block_lookup_address_arm)
   restore_flags()
@@ -365,6 +393,7 @@ defsymbl(arm_indirect_branch_arm)
 
 defsymbl(arm_indirect_branch_thumb)
   save_flags()
+  indirect_check_events(thumb)
   adc_probe(adc_table_thumb, 0xF0000001, 1)
   call_c_function(block_lookup_address_thumb)
   restore_flags()
@@ -391,6 +420,7 @@ defsymbl(arm_indirect_branch_dual_arm)
   tst r0, #0x01                           @ check lower bit
   bne 1f                                  @ if set going to Thumb mode
                                           @ ARM target: bit 1 is dropped by the lookup (word below)
+  indirect_check_events(arm)
   adc_probe(adc_table_arm, 0xF0000003, 2)
   call_c_function(block_lookup_address_arm)
   restore_flags()
@@ -401,6 +431,7 @@ defsymbl(arm_indirect_branch_dual_arm)
   load_registers_thumb()                  @ load in Thumb registers
   orr r1, r1, #0x20                       @ set Thumb mode
   str r1, [reg_base, #REG_CPSR]           @ store flags
+  indirect_check_events(thumb)
   call_c_function(block_lookup_address_thumb)
   restore_flags()
   bx r0       
@@ -410,6 +441,7 @@ defsymbl(arm_indirect_branch_dual_thumb)
   save_flags()
   tst r0, #0x01                           @ check lower bit
   beq 1f                                  @ if set going to ARM mode
+  indirect_check_events(thumb)
   adc_probe(adc_table_thumb, 0xF0000001, 1)
   call_c_function(block_lookup_address_thumb)
   restore_flags()
@@ -421,6 +453,7 @@ defsymbl(arm_indirect_branch_dual_thumb)
   bic r1, r1, #0x20                       @ clear Thumb mode
   str r1, [reg_base, #REG_CPSR]           @ store flags
                                           @ ARM target: bit 1 is dropped by the lookup (word below)
+  indirect_check_events(arm)
   call_c_function(block_lookup_address_arm)
   restore_flags()
   bx r0
@@ -904,7 +937,11 @@ ext_store_palette_u32:
   bx lr                                   // return
 
 
-@ This is a store that is executed in a strm case (so no SMC checks in-between)
+@ The words of a block store before its last.  Only the last one can stop the
+@ transfer for a code write, so a word that lands on code hands the news on: it
+@ marks the next word (SMC_STM_MARK, if nothing is tagged there), whose own
+@ check then does the same, up to the last word's store.  The code write that
+@ follows clears the marks with the tags.
 
 @ An STM into the I/O region goes through write_memory32, which hands region
 @ 4 to write_io_register32: a SIOCNT/RCNT write made this way needs the link
@@ -919,6 +956,39 @@ ext_store_u32_safe:
   restore_flags()
   bx lr                                   @ Return
 
+#if __ARM_ARCH >= 7
+@ Thumb-2 for cbnz: the guest's flags are live and r9 (reg_s0) is in use.
+#define block_store_ram(name, bits, tags, data)                              ;\
+.syntax unified                                                              ;\
+.thumb                                                                       ;\
+.thumb_func                                                                  ;\
+name:                                                                        ;\
+  mask_addr_8(bits)                       /* mirror (already aligned)      */;\
+  add.w r2, reg_base, #(tags)                                                ;\
+  ldr.w r2, [r0, r2]                      /* r2 = SMC sentinel             */;\
+  cbnz r2, 1f                                                                ;\
+  add.w r2, reg_base, #(data)                                                ;\
+  str.w r1, [r0, r2]                      /* store data                    */;\
+  bx lr                                                                      ;\
+1:                                                                           ;\
+  add.w r2, reg_base, #(data)                                                ;\
+  str.w r1, [r0, r2]                      /* store data                    */;\
+  add.w r0, r0, #4                                                           ;\
+  ubfx r1, r0, #(bits), #1                /* past the end of the region:   */;\
+  cbnz r1, 2f                             /*   the mark does not wrap      */;\
+  add.w r2, reg_base, #(tags)                                                ;\
+  ldr.w r1, [r0, r2]                                                         ;\
+  cbnz r1, 2f                                                                ;\
+  mov.w r1, #0x00010001                   /* SMC_STM_MARK, both halves     */;\
+  str.w r1, [r0, r2]                                                         ;\
+2:                                                                           ;\
+  bx lr                                                                      ;\
+.arm                                                                         ;\
+.syntax divided
+
+block_store_ram(ext_store_iwram_u32_safe, 15, IWRAM_OFF, IWRAM_OFF+0x8000)
+block_store_ram(ext_store_ewram_u32_safe, 18, EWRAM_OFF+0x40000, EWRAM_OFF)
+#else
 ext_store_iwram_u32_safe:
   mask_addr_8(15)                         @ Mask to mirror memory (no need to align!)
   add r2, reg_base, #(IWRAM_OFF+0x8000)   @ r2 = iwram base
@@ -930,6 +1000,7 @@ ext_store_ewram_u32_safe:
   add r2, reg_base, #EWRAM_OFF            @ r2 = ewram base
   str r1, [r0, r2]                        @ store data
   bx lr                                   @ Return
+#endif
 
 ext_store_vram_u32_safe:
   mask_addr_8(17)                         @ Mask to mirror memory (no need to align!)

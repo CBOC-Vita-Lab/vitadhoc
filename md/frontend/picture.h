@@ -24,6 +24,7 @@ typedef struct {
 	int scan;      /* CRT scanlines 0 (off) .. 10 */
 	int grid;      /* LCD grid 0 (off) .. 10 */
 	int crt;       /* CRT mask 0 (off) .. 10 (playerkit/src/pk_screen.h, pk_crt.h) */
+	int curve;     /* CRT curve 0 (off) .. 10 (playerkit/src/pk_curve.h) */
 	int scaler;    /* SCALER_* (default Auto) */
 	int gg_colors; /* Game Gear: 1 = LCD colours (softer, lifted blacks), 0 = the core's colours */
 	int use_game;  /* 1: this game has its own file; 0: the console file is used */

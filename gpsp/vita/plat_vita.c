@@ -71,9 +71,10 @@ static int power_callback(int notify_id, int notify_count, int info, void *user)
    return 0;
 }
 
+static int g_relaunched;
 int plat_init(int argc, char **argv)
 {
-   (void)argc; (void)argv;
+   g_relaunched = argc > 1 && argv && argv[1] && !strncmp(argv[1], "--from-", 7);
 
    /* Full speed: 444 MHz CPU, 222 MHz bus and GPU, 166 MHz crossbar -- what
     * every emulator on the system asks for.  The defaults (333/111) are a
@@ -94,6 +95,10 @@ int plat_init(int argc, char **argv)
 
    return 0;
 }
+
+int plat_relaunched(void) { return g_relaunched; }
+int plat_dry_run(void) { return 1; }
+const char *plat_apps_dir(void) { return "ux0:app"; }
 
 int plat_exec_program(const char *program, const char *arg)
 {
@@ -135,16 +140,20 @@ static int hex_nibble(char c)
 int plat_launch_param(char *out, size_t cap)
 {
    static char buf[1024];
+   static int asked;                       /* the system is asked once: the parameter is a queued one */
    const char *p = NULL, *q;
    size_t n, i, o = 0;
 
    if (!out || !cap)
       return -1;
    out[0] = '\0';
-   memset(buf, 0, sizeof(buf));
-   if (sceAppMgrGetAppParam(buf) < 0)
-      return -1;
-   buf[sizeof(buf) - 1] = '\0';
+   if (!asked)
+   {
+      asked = 1;
+      if (sceAppMgrGetAppParam(buf) < 0)
+         buf[0] = '\0';
+      buf[sizeof(buf) - 1] = '\0';
+   }
    /* the first "param=" that begins a field: at the start, or after '?'
     * or '&' -- not one inside an earlier field's value */
    for (q = buf; (q = strstr(q, "param=")) != NULL; q++)

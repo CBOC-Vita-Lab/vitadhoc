@@ -71,7 +71,7 @@ does when an idle object leaves memory), `POST /_test/advance {"ms":N}` (move th
 | `POLL_MIN_MS` | 800 | route 5: one poll per token per this many ms |
 | `MINTS_PER_MEMBER`, `MINTS_PER_ROOM`, `MINTS_PER_ADDR_DAY` | 2, 4, 16 | route 6: per member, per room (for its whole life: guests that left count), per address a day (stored, see Privacy) |
 | `RELAY_POLL_FRESH_SEC` | 30 | route 6 needs both members to have polled the room within this many seconds (the host after the join; the guest's join counts); 0 = off |
-| `TURN_MAX_CREDS_PER_DAY`, `TURN_TTL_SEC` | 100, 3600 | credentials minted per UTC day (reserved before the call; stored); lifetime asked of Cloudflare |
+| `TURN_MAX_CREDS_PER_DAY`, `TURN_TTL_SEC` | 100, 14400 | credentials minted per UTC day (reserved before the call; stored); lifetime asked of Cloudflare |
 | `TURN_EST_MB_PER_USE`, `TURN_MONTHLY_BUDGET_MB` | 50, 500000 | the monthly guard: EVERY credential minted x 50 MB (counted at the mint, stored) against 500,000 MB |
 | `TURN_USAGE_ACCOUNT_ID`, `TURN_USAGE_API_TOKEN` (secret), `TURN_USAGE_BUDGET_GB`, `TURN_USAGE_EVERY_SEC` | unset, unset, 700, 300 | optional: read the month's real TURN egress from Cloudflare's GraphQL analytics and answer 503 `relay_budget` at the budget; off unless both ids are set |
 | `TURN_PROVIDER` | cloudflare | `cloudflare` (secrets `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`) or `stub` (dev only) |
@@ -117,7 +117,11 @@ day is **100 x 50 MB = 5 GB** at the estimate, 150 GB a month: 15 % of the free 
 0.74 Mbit/s for the hour, 6.6 times the estimate) before one day's 100 credentials alone used the whole day's share (a thirtieth) of the allowance. A credential
 used flat out by a modified client is a different thing: Cloudflare drops a single client above about 50 to 100 Mbit/s, which is 22 to 45 GB in one
 hour, so **no credential count can bound the bytes of a modified client**; the counts bound how often it can try (at most 16 credentials from one
-address, 100 in all, a day) and the real guard is the optional usage read below plus a billing notification (DEPLOY.txt). To raise the daily cap
+address, 100 in all, a day) and the real guard is the optional usage read below plus a billing notification (DEPLOY.txt). Since 29 December 2026
+a credential lasts four hours, because Cloudflare ends the relayed link with it: a session of four hours is about 200 MB at the same rate, and 100
+of those in a day would be 20 GB, still inside the day's share. Two things follow: the monthly estimate (50 MB a credential) no longer bounds a
+month of such sessions (600 GB at the full cap), and a modified client can pull four times as much through one credential. The live service has the
+usage read below switched on (it stops the relay at 700 GB of real traffic); keep it on with this lifetime. To raise the daily cap
 as the player base grows keep `TURN_MAX_CREDS_PER_DAY x TURN_EST_MB_PER_USE x 6` under 33,300 MB.
 
 A session that punches directly never uses its credentials (the client fetches them beside the punch as a fallback; the guest's first try is

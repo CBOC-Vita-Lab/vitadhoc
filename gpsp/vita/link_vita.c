@@ -1371,7 +1371,7 @@ static int online_ui_fail(const online_view *v, int *toast_only)
    case ONLINE_FAIL_VERSION:
    {
       /* who has to update: the host's version against ours */
-      int c = ver_cmp(v->host_ver, ONLINE_APP_VERSION);
+      int c = ver_cmp(v->host_ver, ONLINE_PLAY_VERSION);
       return c > 0 ? UI_FAIL_ONLINE_VER_OLD_HERE
            : c < 0 ? UI_FAIL_ONLINE_VER_OLD_THERE : UI_FAIL_ONLINE_SETUP;
    }
@@ -3468,7 +3468,7 @@ static void card_from_reply(const online_reply *r)
    snprintf(c->ver, sizeof(c->ver), "%s", r->card.ver);
    c->full = r->state != ONLINE_ROOM_OPEN;
    /* WHO has to act (plan 1.6): the version first, then the build word */
-   cmp = ver_cmp(r->card.ver, ONLINE_APP_VERSION);
+   cmp = ver_cmp(r->card.ver, ONLINE_PLAY_VERSION);
    if (cmp > 0)
       c->fail = UI_FAIL_ONLINE_VER_OLD_HERE;
    else if (cmp < 0)

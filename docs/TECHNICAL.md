@@ -718,7 +718,11 @@ Engineering detail behind the [What's New](../CHANGELOG.md) list.
   press: on a Vita, 7 s with the screen frozen, most of it 513 row writes of
   the 1 MiB cache file. The launch now takes the ambient colours from the
   cover's thumbnail (`launch_art_quick`, `psp/ui_psp.c`), and the cache file
-  is written in one call.
+  is written in one call. From 2.0.6 the Vita's Home takes them from the row's own
+  tile in memory (`ambient_from_tile`), for Settings' backdrop too: the search for a
+  hero or cover file read whole picture folders and could decode a full cover on the
+  menu's thread, and while the cover check used the same card Settings opened 2 to 36 s
+  late (measured on a console, 2.0.5). App test: `home_backdrop`.
 
 **Tests:** host-twin app tests `sensors`, `resume`, `recent`, `patch`, `ra`
 (against a stand-in server), `game_look` and `sgb`, and `cpufix` tests 9-11 (MSR into Thumb, code in
@@ -1417,6 +1421,11 @@ link socket), `gpsp/vita/online_lib.{h,c}` (room card to library file),
 session: the session above the transport (`fe_gblink`, netdrv, the Wireless
 Adapter path) is unchanged and does not know a link is online.
 
+**Two versions.** `ONLINE_APP_VERSION` is the app's own (the service's `v`, the update
+check). `ONLINE_PLAY_VERSION` is what a room shows and a guest compares: the last version
+whose cores, players or link code changed, so 2.0.6 and 2.0.5 play together. Raise it
+with any such change; `test_release_package.py` holds `snes.bin` and `md.bin` to it.
+
 **Service.** One Worker (`vitadhoc-online`, custom domain `vitadhoc.psvita.dev`,
 no workers.dev address) in front of one SQLite-backed Durable Object. A room is
 one row (state `open`, `joined`, `relay`, `closed`; both members' nickname,
@@ -1932,9 +1941,10 @@ Also in 2.0, from the commit record:
 
 A game's icon is a tiny title of its own, `VADHnnnnn`, made on the console.
 
-**Not in the 2.0.5 package.** The two programs below are only packed with
-`make vpk BUBBLES=1`; they have not been tried on a console yet. Without them the
-app shows no trace of the feature.
+**Not in the 2.0.5 and 2.0.6 packages.** The two programs below are only packed with
+`make vpk BUBBLES=1`. Tried on one console on 29 December 2026 (a 2.0.5 build with one
+homebrew game): the icon was added, opened the game, and was removed. Without the
+programs the app shows no trace of the feature.
 
 | Part | What it is |
 | --- | --- |

@@ -65,7 +65,7 @@ repeats it with the same `rid` only to learn the token and close the room.
 | 3 | GET `/v1/rooms/{code}` | - | 200 card `{"code","kind","console","game","rom","title","nick","ver","compat","state":"open"\|"full","ageSec":42}` |
 | 4 | POST `/v1/rooms/{code}/join` | `desc` | 200 `{"token","punchKey","mode":"punch"\|"relay","peer":{"nick","pub","lan","sym"},"punchMs":6000,"pollMs":1500}` |
 | 5 | POST `/v1/rooms/{code}/poll` | `{"token"}`, optionally `"pub":"ip:port"` (a host whose mapping changed while the room is open) | 200 `{"state":"open"\|"joined"\|"relay"\|"closed","mode","peer":{...}\|null,"relayPeer":"ip:port"\|"","reason":"","punchMs":4000,"pollMs":2000}` |
-| 6 | POST `/v1/rooms/{code}/relay` | `{"token"}` | 200 `{"ttlSec":3600,"servers":[{"urls":["turn:turn.cloudflare.com:3478?transport=udp", ...],"username":"...","credential":"..."}]}` |
+| 6 | POST `/v1/rooms/{code}/relay` | `{"token"}` | 200 `{"ttlSec":14400,"servers":[{"urls":["turn:turn.cloudflare.com:3478?transport=udp", ...],"username":"...","credential":"..."}]}` |
 | 7 | POST `/v1/rooms/{code}/endpoint` | `{"token","relay":"ip:port"}` | 200 `{"relayPeer":"ip:port"\|""}` |
 | 8 | POST `/v1/rooms/{code}/close` | `{"token","reason":"linked"\|"cancel"\|"failed"}` | 200 `{}` |
 
@@ -195,7 +195,7 @@ CREATE TABLE IF NOT EXISTS mints (fp TEXT PRIMARY KEY, n INTEGER);              
 1. AS SOON AS a member knows it has a peer (the joiner: its join answer; the host: the poll that shows the
    guest, or an incoming PUNCH), it POSTs route 6 while the punch runs, so a fallback costs no wait. The
    service checks the member, that BOTH members have polled within `RELAY_POLL_FRESH_SEC` (30 s) after the join (the joiner's first try
-   usually meets a host that has not polled yet: 403 `relay_not_allowed`, not fatal; the client asks again at the fallback), and the guards, mints with `cloudflareProvider.mint(TURN_TTL_SEC = 3600)`,
+   usually meets a host that has not polled yet: 403 `relay_not_allowed`, not fatal; the client asks again at the fallback), and the guards, mints with `cloudflareProvider.mint(TURN_TTL_SEC = 14400)`,
    filters with `udpOnly()`, answers. Route 6 does not change the room's state. A failed route 6 is not
    fatal while the punch can still win.
 2. From the FIRST server entry that has a `username` the client collects the `turn:<host>:<port>?transport=udp`

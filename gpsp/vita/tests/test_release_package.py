@@ -23,12 +23,15 @@ if os.environ.get("RELEASE_VPK"):
 else:
     VPK = VITA / "VitAdhoc.vpk"
     PINNED = False
-RUNTIME_SHA256 = "25fe7c15898d273eca80e53634123990401eb33544e2a4ca738089427f133f94"  # version 2.0.5
-SNES_SHA256 = "fec50a18ebcdcaeb27f2829e10aa5bbe2a854d1854f91d851895a7b2930481c1"  # version 2.0.5
-MD_SHA256 = "16e4a52ce53221f0ee9781f609f44857fd3bf5a170687f6a560a3e90b24e1065"  # version 2.0.5
+RUNTIME_SHA256 = "a53af42788fb34a0c54f87528e49c3d4bc523c051236d78819e10910349ccb3b"  # version 2.0.6
+SNES_SHA256 = "fec50a18ebcdcaeb27f2829e10aa5bbe2a854d1854f91d851895a7b2930481c1"  # version 2.0.6
+MD_SHA256 = "16e4a52ce53221f0ee9781f609f44857fd3bf5a170687f6a560a3e90b24e1065"  # version 2.0.6
 # The two programs of the home screen icons (2.0.5); None: the pinned package has none.
-BUBBLE_SHA256 = None  # version 2.0.5
-LAUNCHER_SHA256 = None  # version 2.0.5
+BUBBLE_SHA256 = None  # version 2.0.6
+LAUNCHER_SHA256 = None  # version 2.0.6
+# ONLINE_PLAY_VERSION (online_vita.h) and the snes.bin and md.bin that belong to it.
+PLAY_VERSION = ("2.0.5", "fec50a18ebcdcaeb27f2829e10aa5bbe2a854d1854f91d851895a7b2930481c1",
+                "16e4a52ce53221f0ee9781f609f44857fd3bf5a170687f6a560a3e90b24e1065")
 NOTICES = {"licenses/GPL-2.0.txt", "licenses/MPL-2.0.txt", "licenses/Inter-OFL.txt",
            "licenses/Outfit-OFL.txt", "licenses/NotoSansCJK-OFL.txt",
            "licenses/CC-BY-SA-4.0.txt", "notices/THIRD-PARTY.md",
@@ -175,7 +178,15 @@ class ReleasePackageTests(unittest.TestCase):
             key = data[keys + key:data.index(b"\0", keys + key)].decode()
             fields[key] = data[values + offset:values + offset + size].rstrip(b"\0")
         self.assertEqual(fields["TITLE_ID"], b"GBAD00001")
-        self.assertEqual(fields["APP_VER"], b"02.05")
+        self.assertEqual(fields["APP_VER"], b"02.06")
+
+    def test_play_version(self):
+        """Rooms compare ONLINE_PLAY_VERSION: another snes.bin or md.bin is another version."""
+        header = (VITA / "online_vita.h").read_text()
+        play = re.search(r'#define ONLINE_PLAY_VERSION "([^"]+)"', header).group(1)
+        self.assertEqual(play, PLAY_VERSION[0])
+        self.assertEqual((SNES_SHA256, MD_SHA256), PLAY_VERSION[1:],
+                         "snes.bin or md.bin changed: raise ONLINE_PLAY_VERSION and PLAY_VERSION")
 
 
 if __name__ == "__main__":

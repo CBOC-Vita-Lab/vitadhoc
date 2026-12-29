@@ -541,9 +541,9 @@ static void begin_common(lan_transport *t, const online_desc *d, int host)
    O.t = t;
    O.is_host = host;
    O.desc = *d;
-   /* always the app version (digits and dots: the service refuses anything
+   /* always the play version (digits and dots: the service refuses anything
     * else, e.g. a build label like "2.0-dev"), whatever the caller put there */
-   copy_str(O.desc.ver, sizeof O.desc.ver, ONLINE_APP_VERSION);
+   copy_str(O.desc.ver, sizeof O.desc.ver, ONLINE_PLAY_VERSION);
    O.desc.pub[0] = 0;
    O.desc.lan[0] = 0;
    O.desc.sym = 0;

@@ -3327,6 +3327,44 @@ def t_home_covers(S):
             covers("warm.png"))
 
 
+def t_home_backdrop(S):
+    """Settings and a game's start take their backdrop from the row's own tile,
+    in memory: on the Vita the first look for a hero or cover file reads whole
+    folders, and while the covers were being checked Settings took up to 36 s
+    to open.  A game with no cover gets the console's colours, no search."""
+    px = struct.pack("<H", 31 | 24 << 5) * (160 * 200)           # orange (R in the low bits)
+    thumb = b"565R" + struct.pack("<HHH", 160, 200, 160) + bytes(6) + px
+    with open(OWN_GBA, "rb") as cartridge:
+        game = cartridge.read()
+    r = S.run("home_backdrop", """
+90:start
++30:shot=settings.png
++2:circle
++30:right
++40:start
++30:circle
++30:left
++40:cross
++150:shot=game.png
+""" + EXIT_APP,
+              config={"ui_home": 1, "loading_art": 1, "last_rom": "gbadhoc-test.gba"},
+              extra={"cache/boxart/gbadhoc-test.t2.565": thumb,
+                     "roms/zz-home-test.gba": game})
+    S.clean(r)
+    b = r.evt("browse_backdrop")
+    S.check(len(b) == 2 and b[0].get("from") == "4" and b[0].get("art") == "1",
+            "Settings: the backdrop is the tile's (log: %s)" % [x["_"] for x in b])
+    S.check(len(b) == 2 and b[1].get("from") == "0" and b[1].get("art") == "0",
+            "a game with no cover: the console's colours")
+    l = r.evt("launch_art_source")
+    S.check(len(l) >= 1 and l[0].get("from") == "4" and l[0].get("found") == "1",
+            "the game's start uses it too (log: %s)" % [x["_"] for x in l])
+    im = r.shot("settings.png")
+    p = im.getpixel((480, 130))                    # clear of the text, under the scrim
+    S.check(p[0] > p[1] + 5 and p[1] > p[2] + 5,
+            "and its colours are seen behind Settings, red and blue not swapped %s" % (p,))
+
+
 PICKER_ROMS = {"roms/a.sfc": b"x" * 300, "roms/b.nes": b"x" * 300, "roms/c.nes": b"y" * 300,
                "roms/d.ws": b"z" * 300, "roms/g1.gb": b"a" * 300, "roms/g2.gb": b"b" * 300}
 # the picker's geometry on the 960 x 544 screen: the pill, and the centre of row i
@@ -10951,7 +10989,7 @@ def t_gbprinter(S):
 TESTS = [("list", t_list), ("state_undo_lock", t_state_undo_lock), ("ra_indicators", t_ra_indicators), ("snes_library", t_snes_library), ("snes_two", t_snes_two), ("sega_two", t_sega_two), ("sega_library", t_sega_library), ("sega_exts", t_sega_exts), ("sega_session", t_sega_session), ("nes_library", t_nes_library),
          ("nes_boot", t_nes_boot), ("nes_pal", t_nes_pal), ("nes_wide", t_nes_wide), ("nes_soft_edge", t_nes_soft_edge), ("nes_rewind", t_nes_rewind), ("zapper", t_zapper), ("rear_touch", t_rear_touch), ("button_test", t_button_test), ("ws_boot", t_ws_boot), ("tap_menu", t_tap_menu), ("census", t_census), ("steady_input", t_steady_input), ("state_buckets", t_state_buckets), ("steady", t_steady), ("cheats_consoles", t_cheats_consoles), ("ws_more", t_ws_more), ("ws_library", t_ws_library), ("ws_private", t_ws_private), ("nes_states", t_nes_states), ("nes_continue", t_nes_continue), ("nes_more", t_nes_more), ("nes_direct", t_nes_direct), ("nes_cover", t_nes_cover),
          ("settings_labels", t_settings_labels), ("extra_roms", t_extra_roms),
-         ("home", t_home), ("home_covers", t_home_covers), ("picker", t_picker), ("old_states", t_old_states), ("find", t_find), ("collections", t_collections), ("library_cache", t_library_cache),
+         ("home", t_home), ("home_covers", t_home_covers), ("home_backdrop", t_home_backdrop), ("picker", t_picker), ("old_states", t_old_states), ("find", t_find), ("collections", t_collections), ("library_cache", t_library_cache),
          ("settings_order", t_settings_order), ("quality", t_quality),
          ("quality_preset", t_quality_preset), ("art_requeue", t_art_requeue),
          ("favs_recover", t_favs_recover), ("gb_save_soon", t_gb_save_soon),

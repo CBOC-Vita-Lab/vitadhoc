@@ -15,7 +15,14 @@
 extern "C" {
 #endif
 
-#define ONLINE_APP_VERSION "2.0.5"
+#define ONLINE_APP_VERSION "2.0.6"
+/* What a room says its app is, and what a guest compares: the last version
+ * whose cores, players or link code changed.  An update that leaves those
+ * alone keeps it, so that players who have not updated yet are not refused
+ * (2.0.6 plays with 2.0.5).  Raise it to ONLINE_APP_VERSION with ANY change of
+ * a core, of snes.bin or md.bin, or of the link: the compat words do not see
+ * those.  tests/test_release_package.py holds the two players to it. */
+#define ONLINE_PLAY_VERSION "2.0.5"
 #define ONLINE_URL_DEFAULT "https://vitadhoc.psvita.dev"
 #define ONLINE_STUN_DEFAULT "stun.cloudflare.com:3478,stun.cloudflare.com:53"
 

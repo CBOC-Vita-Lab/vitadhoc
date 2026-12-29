@@ -1,5 +1,19 @@
 # What's New
 
+## Version 2.0.6 — 2026-12-29
+
+**Settings open at once, and games start faster from the list.**
+
+### Home screen
+- **Settings no longer make you wait.** Opening Settings from the game list could freeze the screen for 2 to 4 seconds, and for up to 36 seconds while covers were being checked. VitAdhoc was searching the memory card for a picture to blur behind the menu. It now uses the cover that is already on the screen.
+- **Starting a game from the list skips the same search,** which took about 2 seconds.
+
+### Playing together
+- **2.0.6 and 2.0.5 play together,** on the same Wi-Fi and online. You do not have to update at the same time.
+- **Long online sessions over the relay last up to four hours** instead of one. The relay is used when two networks cannot reach each other directly. This changed on our server, so it works in every 2.0 version.
+
+Full notes: [release-notes-2.0.6.md](release-notes-2.0.6.md) · Engineering notes: [docs/TECHNICAL.md](docs/TECHNICAL.md).
+
 ## Version 2.0.5 — 2026-12-28
 
 **Pokémon Monomyth's trainer battles work, covers are there before you scroll to them, and a CRT curve and your own bezels arrive.**

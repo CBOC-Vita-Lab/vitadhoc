@@ -101,9 +101,10 @@ sharing).
   needs another root, Online says "The online service could not be reached"
   and the log names the certificate. A Vita whose clock was reset (it shows
   2011) cannot check certificates: set the date and time.
-- **The relay's hour.** Relay credentials last one hour and are not renewed.
-  If the relay refuses to extend a session past it, a relayed session would
-  end as "link lost" after about an hour. A direct link never does.
+- **Four hours over the relay.** When two networks cannot reach each other
+  directly, the session runs over a relay with a pass that lasts four hours
+  (one hour until 29 December 2026). After that it can end as "link lost":
+  open a new room. A direct link has no such limit.
 - **Delay and the Great / Good / Slow limits** (80 and 120 ms, delay up to 12
   frames) are first guesses, to be tuned on real internet paths.
 - **A GBA cable link between two different games sends a whole cartridge once**

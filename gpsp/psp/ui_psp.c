@@ -13237,18 +13237,58 @@ static void launch_art_take(void)
                         g_hero_precomposed);
 }
 
+#ifdef VITA
+#include "cover_preload.h"
+/* The Home: the highlighted game's cover as the row shows it, from memory
+ * (cover_preload.h).  The hero and cover files are not looked up here: the
+ * first lookup reads their whole folders, and with the cover check busy on
+ * the same card that kept Settings from opening for up to 36 s.  The ambient
+ * is a blur under a scrim, so the tile's colours are enough.  Its rounded
+ * corners are outside the 480:272 window the bake takes.  1 = baked. */
+static int ambient_from_tile(int rom)
+{
+   enum { N = CP_EDGE * CP_EDGE };
+   const size_t sl = ui_rom_stem_length(g_roms[rom].base);
+   char stem[CP_NAME];
+   unsigned ver = 0;
+   uint32_t *px;
+   uint16_t *t;
+   int rc, i;
+   if (!sl || sl >= sizeof(stem))
+      return 0;
+   memcpy(stem, g_roms[rom].base, sl);
+   stem[sl] = '\0';
+   px = (uint32_t *)malloc(N * (sizeof(*px) + sizeof(*t)));
+   if (!px)
+      return 0;
+   t = (uint16_t *)(px + N);
+   rc = cover_preload_get(stem, px, &ver);
+   if (rc == CP_NEW || rc == CP_OLD)
+   {
+      for (i = 0; i < N; i++)
+         t[i] = (uint16_t)((px[i] >> 3 & 31) | (px[i] >> 10 & 63) << 5 |
+                           (px[i] >> 19 & 31) << 11);
+      vid_ambient_bake_cover(t, CP_EDGE, CP_EDGE, CP_EDGE);
+   }
+   free(px);
+   return rc == CP_NEW || rc == CP_OLD;
+}
+#endif
+
 /* Without a decoded hero, the launch must not wait on the memory card: the
  * hero decode it used to start here (PNG read, decode, a 1 MiB cache write)
  * held the press for 7 s on a Vita, the screen frozen with no sign the press
  * was taken.  The ambient is a blur, so the cover's thumbnail (one small
  * read, no decode) gives it the same colours; the cover already in the art
  * pool is next; no art at all last.  Returns where it came from: 2
- * thumbnail, 3 pooled cover, 0 none. */
+ * thumbnail, 3 pooled cover, 4 the Home's tile, 0 none. */
 static int launch_art_quick(int rom)
 {
    art_slot a;
    const uint16_t *tex;
 #ifdef VITA
+   if (g_ui_home)
+      return ambient_from_tile(rom) ? 4 : 0;   /* memory only, no card */
    {
       int tw = ART_THUMB_W, th = ART_THUMB_H;
       uint16_t *t = (uint16_t *)malloc((size_t)ART_THUMB_W * ART_THUMB_H * 2);
@@ -14277,13 +14317,14 @@ static struct { const char *rom_dir; int cur, n, n_scan, idle; } g_bpage;
  *   - Shelf: the cover in the box-art cache the shelf is showing.  The
  *     Shelf never holds a hero, and allocating one here would be a new
  *     512 KiB allocation, so a game with hero/ art shows its cover's bake.
+ *   - the Vita's Home: the row's own tile, from memory (ambient_from_tile).
  * Nothing found (no art, no ROM highlighted, an empty console, or
  * `loading_art = 0`): the console's palette ramp.  Returns 1 when art was
  * baked. */
 static int browse_backdrop_take(void)
 {
    unsigned t0 = sceKernelGetSystemTimeLow();
-   int rom = -1, from = 0;       /* 1 hero held, 2 hero decoded, 3 cover */
+   int rom = -1, from = 0;   /* 1 hero held, 2 decoded, 3 cover, 4 the tile */
    FE_EVT_ONLY(t0);
    if (g_pcfg.loading_art && g_bpage.rom_dir && g_bpage.n > 0)
       rom = view_rom(g_bpage.cur);
@@ -14291,10 +14332,18 @@ static int browse_backdrop_take(void)
    {
       if (g_hero_idx == rom && g_hero_state > 0)
          from = 1;
+#ifdef VITA
+      else if (g_ui_home)
+         from = ambient_from_tile(rom) ? 4 : 0;
+#endif
       else if (g_ui_shell && hero_get(rom, 1))
          from = 2;
-      if (from)
+      if (from == 1 || from == 2)
          launch_art_take();
+#ifdef VITA
+      else if (g_ui_home)
+         ;                       /* from the tile, or the console's colours */
+#endif
       else if (!g_ui_shell)
       {
          art_slot a;

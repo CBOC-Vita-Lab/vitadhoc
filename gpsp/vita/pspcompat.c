@@ -1028,7 +1028,7 @@ static int pc_io_getstat_raw(const char *path, pc_stat *st)
 {
    struct stat s;
    if (stat(path, &s) != 0)
-      return -1;
+      return errno == ENOENT ? (int)0x80010002 : -1;   /* as the console says */
    if (st)
       stat_out(st, &s);
    return 0;

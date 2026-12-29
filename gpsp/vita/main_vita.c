@@ -62,6 +62,7 @@
  */
 #include <ctype.h>
 #include <stdarg.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,6 +71,7 @@
 #include <sys/stat.h>
 #include <dirent.h>
 
+#include "cover_preload.h"
 #include "i18n.h"
 #include "fe_host.h"
 #include "menu_load.h"
@@ -116,11 +118,14 @@
 #include "rom_patch.h"
 #include "zip_rom.h"
 #include "sz_rom.h"
+#include "bubble_app.h"      /* a game's own home screen icon */
 #include "audio_vita.h"
 #include "app_vita.h"
 #include "link_snes.h"
 #include "ui_vita_md.h"       /* the four Sega consoles (md.bin) */
 #include "zapper_map.h"       /* the NES Zapper on the touch screen */
+#include "stb_image.h"
+#include "pk_bezel.h"         /* the bezel files and the choice */
 #include "mgift_vita.h"
 #include "mgift_net.h"       /* MGNET_LISTEN_PORT */
 #include "cheats_vita.h"
@@ -1484,6 +1489,7 @@ static void zapper_frame(void)
       int row0 = 0, rows = (int)g_show.h;
       vid_picture_rect(g_show.w, g_show.h, &r);
       vid_picture_rows(g_show.w, g_show.h, &row0, &rows);   /* (4x crop shows the middle rows) */
+      vid_picture_unwarp(g_show.w, g_show.h, &t.nx, &t.ny);  /* (CRT curve) */
       trig = 1;
       (void)zapper_map(t.nx, t.ny, r.x, r.y, r.w, r.h, (int)g_show.w,
                        rows, (int)nescore_top() + row0, &nx, &ny);
@@ -2662,6 +2668,7 @@ static void read_switches(void)
    g_sw.overlays = (int)fe_ini_get_int(ini, "overlays", 1) ? 1 : 0;
    g_sync_ra = (int)fe_ini_get_int(ini, "sync_ra_saves", 1) ? 1 : 0;
    save_sync_init(g_app_root);
+   save_sync_set_translator(tr);
    save_sync_set_enabled(g_sync_ra);
    /* 1.x's one strength for the LCD grid and scanline filters: only what a
     * file that still says "filter = LCD grid / scanlines" becomes (config_psp.h) */
@@ -2995,12 +3002,160 @@ static char g_next_rom[APP_PATH_CAP];
 static int  g_join_pending;
 static unsigned g_join_frames;       /* frames run since the game booted */
 
+/* A HOME SCREEN ICON'S GAME (GitHub issue #14, bubble_app.h): its launcher
+ * starts VitAdhoc with "param=bubble:VADHnnnnn".  A game that is not where it
+ * was is looked for in the game folders; one that is nowhere gets a page that
+ * says so and offers to take the icon away. */
+static int g_from_bubble;             /* this game: Continue where it was left, as X on the home screen does */
+
+/* The page.  1 = remove the icon. */
+static int bubble_lost_page(const char *title, const char *path)
+{
+   unsigned first = pspcompat_pad();
+   char l[2][160];
+   int rows[2] = { VS_I_BTN_X, VS_I_BTN_O }, i;
+
+   fe_evt("bubble_lost title=\"%s\" path=\"%s\"", title, path);
+   snprintf(l[0], sizeof(l[0]), "%s", title);
+   snprintf(l[1], sizeof(l[1]), "%s", path);
+   vs_text_fit(VS_LABEL, l[0], 860);
+   vs_text_fit(VS_CAPTION, l[1], 860);
+   while (g_running)
+   {
+      const char *const word[2] = { tr("bubble.remove_the_icon"), tr("bubble.keep_it") };
+      const unsigned pad = pspcompat_pad(), hit = pad & ~first;
+      float x = VS_W * 0.5f - (vs_text_w(VS_LABEL, word[0]) + vs_text_w(VS_LABEL, word[1]) + 2 * 38 + 60) / 2;
+
+      vid_overlay_begin(1);
+      vs_rect(0, 0, VS_W, VS_H, VS_HEX(0x060914, 255));
+      vs_shadow(330, 90, 300, 220, 110, 160, VS_HEX(0xFF6B6B, 34));
+      vs_wordmark(36, 26, 34, VS_HEX(0xFFFFFF, 220));
+      vs_circle(VS_W * 0.5f, 140, 44, VS_HEX(0xFFFFFF, 30));
+      vs_icon(VS_I_CART, VS_W * 0.5f, 140, 46, VS_HEX(0xFF8A8A, 255));
+      vs_text_c(VS_TITLE, VS_W * 0.5f, 202, tr("bubble.this_game_was_not_found"), VS_HEX(0xF5F7FC, 255));
+      vs_text_c(VS_LABEL, VS_W * 0.5f, 264, l[0], VS_HEX(0xFFC38A, 255));
+      vs_text_c(VS_CAPTION, VS_W * 0.5f, 300, l[1], VS_HEX(0xA7B0C6, 255));
+      vs_text_c(VS_BODY, VS_W * 0.5f, 354, tr("bubble.put_the_file_back"), VS_HEX(0xA7B0C6, 255));
+      for (i = 0; i < 2; i++)
+      {
+         vs_icon(rows[i], x + 13, 447, 26, VS_HEX(0xF5F7FC, 255));
+         x = vs_text(VS_LABEL, x + 38, 432, word[i], VS_HEX(0xF5F7FC, 255)) + 60;
+      }
+      vid_overlay_end();
+      pspcompat_wait_vblank();
+      vid_swap();
+      first &= pad;                 /* a button held from before is no answer */
+      if (hit & PSP_CTRL_CROSS)
+         return 1;
+      if (hit & PSP_CTRL_CIRCLE)
+         return 0;
+   }
+   return 0;
+}
+
+/* 0 = play `out`; 2 = nothing to play, the game list. */
+static int rom_from_bubble(const char *raw, char *out, size_t cap)
+{
+   const char *dirs[1 + UI_EXTRA_ROOTS_MAX];
+   bub_row r;
+   int i, n = 0;
+   const int known = bubble_resolve(raw, &r) == 0;
+
+   if (known && path_fmt(out, cap, "%s", r.path) == 0)
+   {
+      if (file_size(out, NULL) == 0)
+      {
+         g_from_bubble = 1;
+         return 0;
+      }
+      dirs[n++] = g_app_rom_dir;
+      for (i = 0; i < g_extra_n && n < (int)(sizeof(dirs) / sizeof(dirs[0])); i++)
+         dirs[n++] = g_extra_roots[i];
+      if (bubble_look_for(r.path, dirs, n, out, cap))
+      {
+         i = bubble_moved(r.id, out);
+         fe_evt("bubble_moved id=%s rc=%d path=\"%s\"", r.id, i, out);
+         g_from_bubble = 1;
+         return 0;
+      }
+   }
+   if (!r.id[0])
+      return 2;                     /* not an icon of ours at all */
+   if (bubble_lost_page(known ? r.title : r.id, known ? r.path : "") &&
+       bubble_remove(r.id, NULL, tr("bubble.one_moment")) == BUBBLE_READY)
+   {
+      ui_host_bubble_go();
+      bubble_cancel();
+      app_notice(tr("notice.the_icon_could_not_be_removed"),
+                 tr("notice.the_installer_was_not_allowed"), NULL, 12000);
+   }
+   return 2;
+}
+
+/* What bubble.bin did, said over the game list (or as a page when it did not
+ * work). */
+static void bubble_back(void)
+{
+   bubble_end e;
+   char log[256], l1[160];
+   if (plat_dry_run())
+   {
+      unsigned code;
+      const char *s = bubble_check_state(&code);
+      fe_evt("bubble_check state=%s code=%08x offered=%d", s, code, bubble_offered());
+   }
+   bubble_collect(&e, log, sizeof(log));
+   if (e.what == BUBBLE_NONE)
+      return;
+   fe_evt("bubble_back %s", log);
+   if (strlen(e.title) > 40)        /* one line of toast */
+      snprintf(e.title + pk_u8_floor(e.title, 37), 4, "...");
+   if (e.what == BUBBLE_ADDED || e.what == BUBBLE_REMOVED)
+   {
+      osd_toast(e.what == BUBBLE_ADDED ? tr("toast.is_on_the_home_screen")
+                                       : tr("toast.is_off_the_home_screen"), e.title);
+      return;
+   }
+   if (!strcmp(e.step, "nostart"))
+      snprintf(l1, sizeof(l1), "%s", tr("notice.the_installer_was_not_allowed"));
+   else if (!strcmp(e.step, "unsafe"))      /* it ran, without its permissions */
+      snprintf(l1, sizeof(l1), "%s", tr("notice.turn_on_enable_unsafe_homebrew"));
+   else if (!strcmp(e.step, "full"))
+      snprintf(l1, sizeof(l1), "%s", tr("notice.the_home_screen_is_full"));
+   else if (!strcmp(e.step, "started") || !strcmp(e.step, "taken") || !strcmp(e.step, "card"))
+      snprintf(l1, sizeof(l1), "%s", tr("notice.it_was_not_finished_please_try"));
+   else
+      snprintf(l1, sizeof(l1), tr("notice.the_system_said_no"), e.step, e.code);
+   app_notice(e.what == BUBBLE_ADD_FAILED ? tr("notice.the_icon_could_not_be_added")
+                                          : tr("notice.the_icon_could_not_be_removed"),
+              l1, NULL, 12000);
+}
+
+/* Before the log, the threads and the picture: can this console start
+ * bubble.bin at all?  Asked once, then remembered (bubble_app.h).  This
+ * program is started again by it; nothing is lost, nothing was begun. */
+static void bubble_dry_run(void)
+{
+   char raw[APP_PATH_CAP];
+   int rc, i;
+   bubble_init(g_app_root, plat_app_dir(), plat_apps_dir(), plat_title_id());
+   if (!plat_dry_run() ||
+       !bubble_check(GBADHOC_VERSION, !plat_relaunched() && plat_launch_param(raw, sizeof(raw)) == -1))
+      return;
+   rc = plat_exec_program("bubble.bin", "--check");
+   for (i = 0; rc >= 0 && i < 200; i++)     /* taken: the end comes a moment later */
+      plat_sleep_us(50000);
+   bubble_check_failed(rc);
+}
+
 static int rom_from_launch(char *out, size_t cap)
 {
    char raw[APP_PATH_CAP];
    long size = 0;
 
    g_launch_note[0] = 0;
+   if (plat_relaunched())
+      return -1;                 /* back from snes.bin, md.bin, bubble.bin: that game has been */
    switch (plat_launch_param(raw, sizeof(raw)))
    {
    case 0:
@@ -3013,6 +3168,8 @@ static int rom_from_launch(char *out, size_t cap)
       return -1;
    }
    fe_evt("launch_param raw=\"%s\"", raw);
+   if (!strncmp(raw, BUB_PARAM, sizeof(BUB_PARAM) - 1))
+      return rom_from_bubble(raw, out, cap);
    if ((strchr(raw, ':') || raw[0] == '/')
           ? path_fmt(out, cap, "%s", raw) != 0
           : path_fmt(out, cap, "%s/%s", g_app_rom_dir, raw) != 0)
@@ -4005,6 +4162,25 @@ static int menu_log_stop(void)
    return 1;
 }
 
+/* bubble.bin takes over; it starts this program again when it is done. */
+void ui_host_bubble_go(void)
+{
+   int rc, i;
+   upd_stop();
+   boot_guard_app_ready();          /* leaving on purpose is not a crash */
+   artfetch_pause(1);
+   (void)pcfg_save();
+   fe_evt("bubble_go");
+   rc = menu_log_stop() ? plat_exec_program("bubble.bin", "--bubble") : -1;
+   /* taken: this program is being replaced, which may come a moment after the
+    * call.  Going on would clear away the package bubble.bin is about to read. */
+   for (i = 0; rc >= 0 && i < 200; i++)
+      plat_sleep_us(50000);
+   menu_log_start();
+   artfetch_pause(0);
+   fe_evt("bubble_go failed rc=%08x", (unsigned)rc);
+}
+
 static void game_log_wake(void)
 {
    if (fe_evt_pending() >= 4096) plat_worker_wake();
@@ -4900,6 +5076,7 @@ void ui_host_look_changed(void)
                 pcfg_ghost_modes(c) && !look_rung(3) ? g_pcfg.ghost : 0);
    vid_set_overlays(g_pcfg.scan, g_pcfg.grid);
    vid_set_crt(g_pcfg.crt);
+   vid_set_curve(g_pcfg.curve);
    vid_set_text_look(g_pcfg.text_large, g_pcfg.contrast);
    /* Settings > Display > Screen: Auto is a PS TV on a PS TV, else the
     * reference; folded into the colour table (video_vita.c look_lut) */
@@ -5716,26 +5893,20 @@ static void game_state_reset(void)
 /* ---- a save made somewhere else (SAVE IMPORT) --------------------------------
  *
  * A game that has no battery save of its own here yet takes one it finds in
- * a place players' saves usually are, copied (never moved) under this app's
- * own name for it, before the core loads it:
+ * a place players' saves usually are (save_sync.h, save_sync_import_find),
+ * copied (never moved) under this app's own name for it, before the core
+ * loads it.  A file taken from import/ is renamed *.imported, so deleting the
+ * save later does not bring the old one back.
  *
- *   import/            in the data root: any name the save may have
- *                      (Game.sav, Game.srm, Game.gb.sav...).  A file taken
- *                      from here is renamed *.imported, so deleting the save
- *                      later does not bring the old one back.
- *   beside the game    Game.srm (RetroArch); for a Game Boy or Color game
- *                      also Game.sav, the name most emulators give it -- but
- *                      not when a Game.gba beside it owns that name.
- *   RetroArch          ux0:data/retroarch/savefiles/Game.srm, or in the
- *                      folder of one of the GB/GBA cores.
+ * A game that has a save keeps it: Settings > This game > Import save puts
+ * another in its place (a verified backup first).
  *
- * Nothing happens when the game already has a save, or an unfinished
- * replacement of one (.bak, .tmp, .old: fe_host recovers those itself).
  * The cores take any layout (fe_host.c sram_load / gb_sram_load): a file of
  * the wrong size keeps what it can and is rewritten in the standard layout
  * at the first save. */
 #define SAVE_IMPORT_MAX (256L * 1024L)
 static char g_import_note[160];
+static int  g_save_swapped;    /* save_sync_import_apply at this boot */
 
 static int save_copy(const char *from, const char *to, long size)
 {
@@ -5771,79 +5942,44 @@ static int save_copy(const char *from, const char *to, long size)
    return ok ? 0 : -1;
 }
 
-static void save_import(const char *rom_path, const char *save_path,
-                        fe_console_t console)
+static void save_import(const char *rom_path, const char *save_path, int kind)
 {
-   static const char *const ra_dirs[] = {
-      "", "/mGBA", "/gpSP", "/Gambatte", "/SameBoy", "/TGB Dual",
-      "/Gearboy", "/VBA-M", "/VBA Next",
-      /* the NES cores of RetroArch */
-      "/FCEUmm", "/Nestopia", "/Mesen", "/QuickNES",
-      /* ...and its WonderSwan core (beetle-wswan: library name "Beetle
-       * WonderSwan"; older builds "Beetle Cygne") */
-      "/Beetle WonderSwan", "/Beetle Cygne"
-   };
-   char stem[APP_PATH_CAP], cand[APP_PATH_CAP], probe[APP_PATH_CAP + 8];
-   const char *bn = base_name(rom_path), *dot;
-   const char *from = NULL;
+   char cand[APP_PATH_CAP], probe[APP_PATH_CAP + 8];
+   const char *from;
    long size = 0;
-   int i, from_import = 0, gb = console != FE_CONSOLE_GBA;
+   int i, where = 0;
 
    g_import_note[0] = 0;
-   if (file_size(save_path, NULL) == 0)
+   errno = 0;
+   i = file_size(save_path, NULL);
+   /* only ENOENT means there is no save: rename() on the Vita deletes what
+    * it lands on */
+   if (i != 0 && errno != ENOENT)
       return;
+   if (i == 0)
+   {
+      /* it has one: a file waiting in import/ is only announced */
+      if (save_sync_import_waiting(save_path, rom_path, kind))
+         snprintf(g_import_note, sizeof(g_import_note), "%s",
+                  tr("app.import_waiting"));
+      return;
+   }
    for (i = 0; i < 3; i++)
    {
       static const char *const side[3] = { ".bak", ".tmp", ".old" };
-      if (path_fmt(probe, sizeof(probe), "%s%s", save_path, side[i]) == 0 &&
-          file_size(probe, NULL) == 0)
-         return;
-   }
-   snprintf(stem, sizeof(stem), "%s", bn);
-   dot = strrchr(stem, '.');
-   if (dot)
-      stem[dot - stem] = 0;
-   if (!stem[0])
-      return;
-
-#define TRY(where, ...)                                                       \
-   if (!from && path_fmt(cand, sizeof(cand), __VA_ARGS__) == 0 &&             \
-       strcmp(cand, save_path) && file_size(cand, &size) == 0 && size > 0 &&  \
-       size <= SAVE_IMPORT_MAX)                                               \
-      from = where;
-   /* 1. the import folder: the whole name first, it is the most exact */
-   TRY("import", "%s/import/%s.sav", g_app_root, bn)
-   TRY("import", "%s/import/%s.sav", g_app_root, stem)
-   TRY("import", "%s/import/%s.srm", g_app_root, stem)
-   /* 2. beside the game */
-   if (!from)
-   {
-      char dir[APP_PATH_CAP];
-      snprintf(dir, sizeof(dir), "%.*s", (int)(bn - rom_path), rom_path);
-      TRY(tr("app.this_folder"), "%s%s.srm", dir, stem)
-      if (!from && gb)
+      if (path_fmt(probe, sizeof(probe), "%s%s", save_path, side[i]) == 0)
       {
-         /* Game.sav is Game.gba's (or a zipped GBA game's) when that
-          * cartridge is beside it */
-         char probe2[APP_PATH_CAP + 8], probe3[APP_PATH_CAP + 8];
-         if ((path_fmt(probe, sizeof(probe), "%s%s.gba", dir, stem) != 0 ||
-              file_size(probe, NULL) != 0) &&
-             (path_fmt(probe2, sizeof(probe2), "%s%s.zip", dir, stem) != 0 ||
-              file_size(probe2, NULL) != 0) &&
-             (path_fmt(probe3, sizeof(probe3), "%s%s.7z", dir, stem) != 0 ||
-              file_size(probe3, NULL) != 0))
-         {
-            TRY(tr("app.this_folder"), "%s%s.sav", dir, stem)
-         }
+         errno = 0;
+         if (file_size(probe, NULL) == 0 || errno != ENOENT)
+            return;
       }
    }
-   /* 3. RetroArch's save folder (a folder in the data root on the twin) */
-   for (i = 0; !from && i < (int)(sizeof(ra_dirs) / sizeof(ra_dirs[0])); i++)
-      TRY("RetroArch", "%s%s/%s.srm", save_sync_ra_dir(), ra_dirs[i], stem)
-#undef TRY
-   if (!from)
+   if (save_sync_import_find(save_path, rom_path, kind, cand, sizeof(cand),
+                             &where) != 1 || file_size(cand, &size) != 0)
       return;
-   from_import = !strcmp(from, "import");
+   from = where == SS_FROM_IMPORT ? "import" :
+          where == SS_FROM_GAMEDIR ? tr("app.this_folder") :
+          where == SS_FROM_EMU4VITA ? "Emu4Vita++" : "RetroArch";
    if (save_copy(cand, save_path, size) != 0)
    {
       fe_evt("save_import failed from=\"%s\" to=\"%s\" size=%ld", cand,
@@ -5854,23 +5990,22 @@ static void save_import(const char *rom_path, const char *save_path,
    }
    fe_evt("save_import from=\"%s\" to=\"%s\" size=%ld where=%s", cand,
           save_path, size, from);
-   if (from_import && path_fmt(probe, sizeof(probe), "%s.imported", cand) == 0)
-   {
-      remove(probe);
-      if (rename(cand, probe) != 0)
-         fe_evt("save_import keep_source rename_failed path=\"%s\"", cand);
-   }
+   if (where == SS_FROM_IMPORT && save_sync_import_retire(cand) != 0)
+      fe_evt("save_import keep_source rename_failed path=\"%s\"", cand);
    snprintf(g_import_note, sizeof(g_import_note), tr("app.save_imported_from"),
             from);
    /* A save from RetroArch (its folder, or Game.srm beside the game) stays
     * in step with RetroArch's file from now on (save_sync.h). */
-   if (!from_import && has_ext(cand, ".srm"))
+   if ((where == SS_FROM_RETROARCH || where == SS_FROM_GAMEDIR) &&
+       has_ext(cand, ".srm"))
    {
       save_sync_link(save_path, cand);
       if (save_sync_enabled())
-         snprintf(g_import_note, sizeof(g_import_note),
+         snprintf(g_import_note, sizeof(g_import_note), "%s",
                   tr("app.save_from_retroarch_kept_in_sync"));
    }
+   else
+      save_sync_imported(save_path);
 }
 
 /* ---- display and screenshot settings kept in vita.ini (Settings rows) -----
@@ -5888,41 +6023,69 @@ static int vita_ini_put(const char *key, const char *value)
    return fe_ini_set(ini, key, value) == 0 ? 0 : -1;
 }
 
-/* The overlay for a game: overlays/<stem>.png, else overlays/<console>.png
+/* The bezel for a game (playerkit/src/pk_bezel.h): its own choice or
+ * overlays/<stem>.png, else the console's choice or overlays/<console>.png
  * (none when Screen overlay is off).  (g_overlay_name: above, with the
  * look governor's use of it.) */
 static char g_overlay_rom[APP_PATH_CAP];
 static fe_console_t g_overlay_console;
 
+static const char *overlay_tag(int console)
+{
+   static const char *const tag[FE_CONSOLE_COUNT] =
+      { "gba", "gb", "gbc", "snes", "nes", "ws", "md", "sms", "gg", "sg", "scd" };
+   return tag[console >= 0 && console < FE_CONSOLE_COUNT ? console : 0];
+}
+
+/* The game's name as the files use it ("" in the game list). */
+static void overlay_stem(char *stem, size_t cap)
+{
+   char *dot;
+   snprintf(stem, cap, "%s", g_overlay_rom[0] ? base_name(g_overlay_rom) : "");
+   dot = strrchr(stem, '.');
+   if (dot && dot != stem)
+      *dot = '\0';
+}
+
+/* The console the choice speaks of: the game's, or the list's tab. */
+static int overlay_console(void)
+{
+   return g_overlay_rom[0] ? (int)g_overlay_console : g_pcfg.console;
+}
+
+/* What the menu's bezel rows show.  They are drawn for every picture of the
+ * menu, and all of this is on the card: it is read when the rows come up and
+ * after a change, not every time. */
+static struct
+{
+   uint64_t at;                /* the last time a row asked; 0: read it */
+   int console, own, files, fit;
+   char choice[PKB_NAME], name[PKB_NAME], path[APP_PATH_CAP];
+} g_bezel_rows;
+
+/* The choice.ini key the menu's row reads and writes (pkb_key). */
+static void overlay_key(char *key, size_t cap)
+{
+   char stem[PKB_KEY];
+   overlay_stem(stem, sizeof(stem));
+   pkb_key(g_app_root, stem, overlay_tag(overlay_console()), g_pgame.override,
+           key, cap);
+}
+
 static void overlay_apply(const char *rom_path, fe_console_t console)
 {
-   char op[APP_PATH_CAP], stem[APP_PATH_CAP];
-   const char *tag = console == FE_CONSOLE_GBC ? "gbc" :
-                     console == FE_CONSOLE_GB ? "gb" :
-                     console == FE_CONSOLE_SNES ? "snes" :
-                     console == FE_CONSOLE_NES ? "nes" :
-                     console == FE_CONSOLE_WSWAN ? "ws" : "gba";
-   char *dot;
+   char op[APP_PATH_CAP], stem[PKB_KEY];
 
+   g_bezel_rows.at = 0;
    if (rom_path != g_overlay_rom)
       snprintf(g_overlay_rom, sizeof(g_overlay_rom), "%s", rom_path ? rom_path : "");
    g_overlay_console = console;
    g_overlay_name[0] = op[0] = '\0';
-   snprintf(stem, sizeof(stem), "%s", base_name(g_overlay_rom));
-   dot = strrchr(stem, '.');
-   if (dot && dot != stem)
-      *dot = '\0';
+   overlay_stem(stem, sizeof(stem));
+   vid_set_overlay_fit(pkb_fit(g_app_root));
    if (g_sw.overlays && g_overlay_rom[0])
-   {
-      if (path_fmt(op, sizeof(op), "%s/overlays/%s.png", g_app_root, stem) == 0 &&
-          file_size(op, NULL) == 0)
-         snprintf(g_overlay_name, sizeof(g_overlay_name), "%.80s.png", stem);
-      else if (path_fmt(op, sizeof(op), "%s/overlays/%s.png", g_app_root, tag) == 0 &&
-               file_size(op, NULL) == 0)
-         snprintf(g_overlay_name, sizeof(g_overlay_name), "%s.png", tag);
-      else
-         op[0] = '\0';
-   }
+      pkb_resolve(g_app_root, stem, overlay_tag(console), op, sizeof(op),
+                  g_overlay_name, sizeof(g_overlay_name));
    if (vid_set_overlay(op) != 0)
    {
       fe_evt("overlay failed path=%s", op);
@@ -5949,6 +6112,18 @@ int ui_host_export_save(int dest, char *where, size_t wcap, char *note, size_t c
    fe_host_sram_flush(1);      /* the bytes the game has now, on the card */
    return save_sync_export_now(g_game.save_path, g_game.rom_path, kind, dest,
                                where, wcap, note, cap);
+}
+
+/* Settings > This game > Import save: the running game's save is replaced at
+ * its next start (save_sync.h).  `note` = the sentence to show. */
+int ui_host_import_save(char *note, size_t cap)
+{
+   int kind = g_game.console == FE_CONSOLE_GBA ? SS_KIND_GBA :
+              g_game.console == FE_CONSOLE_GBC ? SS_KIND_GBC :
+              g_game.console == FE_CONSOLE_GB ? SS_KIND_GB :
+              g_game.console == FE_CONSOLE_NES ? SS_KIND_NES : SS_KIND_WSWAN;
+   fe_host_sram_flush(1);
+   return save_sync_import_stage(g_game.save_path, g_game.rom_path, kind, note, cap);
 }
 
 /* Settings > This game > Game Boy type: the running game's line in
@@ -6060,30 +6235,110 @@ void ui_host_btn_read(ui_btn_state *s)
 
 int ui_host_overlay_on(void) { return g_sw.overlays; }
 
-void ui_host_overlay_set(int on)
+static char g_bezels[PKB_LIST_MAX][PKB_NAME];
+
+/* path, name: the bezel in use now ("" none); in the game list, the console's */
+static void bezel_rows(void)
 {
-   g_sw.overlays = on ? 1 : 0;
-   overlay_apply(g_overlay_rom, g_overlay_console);   /* the game behind */
-   fe_evt("overlays on=%d saved=%d name=\"%s\"", g_sw.overlays,
-          vita_ini_put("overlays", g_sw.overlays ? "1" : "0") == 0,
-          g_overlay_name);
+   char key[PKB_KEY], stem[PKB_KEY];
+   const uint64_t now = plat_time_us();
+   const int con = overlay_console();
+   const int same = g_bezel_rows.at && now - g_bezel_rows.at < 1000000u &&
+                    g_bezel_rows.console == con &&
+                    g_bezel_rows.own == g_pgame.override;
+   g_bezel_rows.at = now ? now : 1;
+   if (same)
+      return;
+   g_bezel_rows.console = con;
+   g_bezel_rows.own = g_pgame.override;
+   overlay_key(key, sizeof(key));
+   if (!pkb_get(g_app_root, key, g_bezel_rows.choice, sizeof(g_bezel_rows.choice)))
+      g_bezel_rows.choice[0] = '\0';
+   overlay_stem(stem, sizeof(stem));
+   g_bezel_rows.path[0] = g_bezel_rows.name[0] = '\0';
+   if (g_sw.overlays)
+      pkb_resolve(g_app_root, stem, overlay_tag(con), g_bezel_rows.path,
+                  sizeof(g_bezel_rows.path), g_bezel_rows.name,
+                  sizeof(g_bezel_rows.name));
+   g_bezel_rows.files = pkb_list(g_app_root, g_bezels);
+   g_bezel_rows.fit = pkb_fit(g_app_root);
+}
+
+const char *ui_host_overlay_choice(void)
+{
+   bezel_rows();
+   return g_bezel_rows.choice;
 }
 
 const char *ui_host_overlay_name(void)
 {
-   /* in the game list: what the console's own file would be */
-   if (!g_overlay_rom[0] && g_sw.overlays)
+   /* in the game list: what the console's own would be */
+   if (!g_overlay_rom[0])
    {
-      static const char *const tag[FE_CONSOLE_COUNT] = { "gba", "gb", "gbc", "snes", "nes", "ws", "md", "sms", "gg", "sg", "scd" };
-      char op[APP_PATH_CAP];
-      int c = g_pcfg.console >= 0 && g_pcfg.console < FE_CONSOLE_COUNT ? g_pcfg.console : 0;
-      if (path_fmt(op, sizeof(op), "%s/overlays/%s.png", g_app_root, tag[c]) == 0 &&
-          file_size(op, NULL) == 0)
-         snprintf(g_overlay_name, sizeof(g_overlay_name), "%s.png", tag[c]);
-      else
-         g_overlay_name[0] = '\0';
+      bezel_rows();
+      return g_bezel_rows.name;
    }
    return g_overlay_name;
+}
+
+int ui_host_overlay_has_files(void)
+{
+   bezel_rows();
+   return g_bezel_rows.files > 0;
+}
+
+/* Left / Right on the row: Auto, each PNG of overlays/, Off.  The picture
+ * behind the menu changes when the file has been read (off the draw thread). */
+void ui_host_overlay_step(int dir)
+{
+   char key[PKB_KEY];
+   int n, at;                      /* 0 Auto, 1..n a file, n + 1 Off */
+   bezel_rows();
+   n = g_bezel_rows.files;
+   overlay_key(key, sizeof(key));
+   at = g_sw.overlays ? pkb_index(g_bezel_rows.choice, g_bezels, n) : n + 1;
+   at = (at + (dir < 0 ? n + 1 : 1)) % (n + 2);
+   pkb_set_index(g_app_root, key, at, g_bezels, n);
+   if (at != n + 1 && !g_sw.overlays)
+   {
+      g_sw.overlays = 1;
+      vita_ini_put("overlays", "1");
+   }
+   g_bezel_rows.at = 0;
+   bezel_rows();
+   if (g_overlay_rom[0])
+   {
+      snprintf(g_overlay_name, sizeof(g_overlay_name), "%s", g_bezel_rows.name);
+      vid_ambient_mode(app_ambient_mode());
+   }
+   vid_set_overlay_async(g_bezel_rows.path);
+   fe_evt("overlays on=%d choice=%s=%s name=\"%s\"", at != n + 1, key,
+          at == 0 ? "auto" : at == n + 1 ? "off" : g_bezels[at - 1],
+          g_bezel_rows.name);
+}
+
+void ui_host_overlay_preview(int x, int y, int w, int h)
+{
+   if (!g_overlay_rom[0])
+   {
+      bezel_rows();
+      vid_set_overlay_async(g_bezel_rows.path);
+   }
+   vid_overlay_preview(x, y, w, h);
+}
+
+int ui_host_bezel_fit(void)
+{
+   bezel_rows();
+   return g_bezel_rows.fit;
+}
+
+void ui_host_bezel_fit_set(int on)
+{
+   pkb_set(g_app_root, "fit", on ? NULL : "0");
+   g_bezel_rows.at = 0;
+   vid_set_overlay_fit(on);
+   fe_evt("bezel_fit on=%d", on ? 1 : 0);
 }
 
 const char *ui_host_shot_dir(void) { return g_sw.shot_dir; }
@@ -6488,13 +6743,22 @@ static int game_boot(const char *rom_path, fe_console_t console)
          (void)save_sync_tidy_beside_rom(g_game.legacy_state_path,
                                          g_game.state_path);
    }
-   save_import(rom_path, g_game.save_path, console);
    {
-      char sync_note[160];
+      char sync_note[160], rsm[APP_PATH_CAP];
       int kind = console == FE_CONSOLE_GBA ? SS_KIND_GBA :
                  console == FE_CONSOLE_GBC ? SS_KIND_GBC :
                  console == FE_CONSOLE_GB ? SS_KIND_GB :
                  console == FE_CONSOLE_NES ? SS_KIND_NES : SS_KIND_WSWAN;
+      if (psp_state_resume_path(rsm, sizeof(rsm), g_game.state_path) != 0)
+         rsm[0] = 0;
+      /* a save the player asked for (Import save) before anything reads it;
+       * "Continue" is a moment of the old one, so it is set aside too */
+      g_save_swapped = save_sync_import_apply(g_game.save_path, rsm, sync_note,
+                                              sizeof(sync_note));
+      if (g_save_swapped != 0)
+         snprintf(g_import_note, sizeof(g_import_note), "%s", sync_note);
+      else
+         save_import(rom_path, g_game.save_path, kind);
       save_sync_game_start(g_game.save_path, sync_note, sizeof(sync_note));
       if (sync_note[0])
          snprintf(g_import_note, sizeof(g_import_note), "%s", sync_note);
@@ -7972,6 +8236,7 @@ int main(int argc, char **argv)
       plat_exit(1);
    }
 
+   bubble_dry_run();
    path_fmt(path, sizeof(path), "%s/log/gbadhoc.log", g_app_root);
    if (fe_evt_init_rotating(path, 0, 2u * 1024u * 1024u, 3) != 0)
       plat_console("GBAdhoc: cannot open the log file\n");
@@ -8097,6 +8362,7 @@ int main(int argc, char **argv)
    if (path_fmt(path, sizeof(path), "%s/playlog.txt", g_app_root) == 0)
       play_log_load(path);
    snes_session_collect();      /* back from snes.bin: its report */
+   bubble_back();               /* back from bubble.bin: its answer */
    if (g_snes_end_l1)
    {
       app_notice(g_snes_end_l1, g_snes_end_l2, NULL, 6000);
@@ -8160,9 +8426,18 @@ int main(int argc, char **argv)
       if (launched == 0)
       {
          console = console_for(rom_path);
-         fe_evt("launch rom=%s console=%s", rom_path, console_name(console));
+         if (g_from_bubble)
+         {
+            char st[APP_PATH_CAP], rsm[APP_PATH_CAP];
+            g_from_bubble = 0;
+            if (sidecar_state1(st, sizeof(st), g_app_root, rom_path, console) == 0 &&
+                psp_state_resume_path(rsm, sizeof(rsm), st) == 0 &&
+                file_size(rsm, NULL) == 0)
+               slot = PSP_STATE_RESUME;
+         }
+         fe_evt("launch rom=%s console=%s slot=%d", rom_path, console_name(console), slot);
       }
-      else if (first && launched != 1 &&
+      else if (first && launched < 1 &&
                rom_from_autoboot(rom_path, sizeof(rom_path)) == 0)
       {
          console = console_for(rom_path);
@@ -8359,6 +8634,8 @@ int main(int argc, char **argv)
       games++;
       g_autoload_slot = (slot >= 1 && slot <= PSP_STATE_SLOT_COUNT) ||
                         slot == PSP_STATE_RESUME ? slot : 0;
+      if (g_save_swapped > 0)    /* an imported save: start from it */
+         g_autoload_slot = 0;
       fe_evt("session game=%d slot=%d", games, g_autoload_slot);
       play_begin(rom_path);
       keys_script_start();
@@ -8451,6 +8728,7 @@ int main(int argc, char **argv)
 
    fe_evt("shutdown games=%d", games);
    rt_shutdown();
+   cover_preload_stop();
    if (!menu_load_shutdown(250000))
       fe_evt("menu_local shutdown_timeout_us=250000 storage_retained=1");
    if (!clip_preview_shutdown(250000))

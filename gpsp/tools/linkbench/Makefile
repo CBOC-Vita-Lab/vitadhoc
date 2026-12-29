@@ -13,13 +13,7 @@ CFLAGS   := -O2 -g -Wall -DGPSP_PERF_RIG -DLINKBENCH -I$(CORE_DIR)/frontend-comm
             -I$(CORE_DIR)/libretro/libretro-common/include
 SDLBIN := gpsp_sdl_lb
 CORE_DEFS := -DLINKBENCH
-ifeq ($(AWFIX),1)
-  # bench-only candidate fix for the AW serial frame overflow (serial_proto.c)
-  CORE_DEFS := -DLINKBENCH -DLINKBENCH_AWFIX
-  SDLBIN := gpsp_sdl_lb_awfix
-  CORE_LIB := libcore_awfix.a
-  BIN := lb_host_awfix
-else ifeq ($(INTERP),1)
+ifeq ($(INTERP),1)
   CORE_LIB := libcore_interp.a
   CORE_MAKE := HAVE_DYNAREC=0
   BIN := lb_host_interp

@@ -9,6 +9,16 @@ app.could_not_be_read	ließ sich nicht lesen
 app.could_not_check_for_updates	Update-Suche fehlgeschlagen
 app.end_the_network_game_first	Beende zuerst das Netzwerkspiel.
 app.fps	%u.%u fps (%u)
+app.import_failed	Import fehlgeschlagen: nichts geändert
+app.import_none	Kein anderer Spielstand. Lege einen in import/
+app.import_not_used	Import nicht möglich: dein Stand ist unverändert
+app.import_same	Dieser Spielstand ist gleich deinem
+app.import_staged	Gefunden, gilt ab nächstem Start. X: zurück
+app.import_staged_old	ÄLTERER Stand, gilt ab nächstem Start. X: zurück
+app.import_undone	Import zurückgenommen: dein Stand bleibt
+app.import_used	Importiert. Der alte liegt in backups
+app.import_used_new	Importierter Spielstand aktiv
+app.import_waiting	Anderer Stand in import/: Importieren
 app.it_is_damaged_or_packed_in	Sie ist beschädigt oder so gepackt, dass die App sie nicht lesen kann.
 app.it_is_encrypted_or_packed_in	Sie ist verschlüsselt oder so gepackt, dass die App sie nicht lesen kann.
 app.its_block_is_over_mb_too	Ihr Block ist über %lu MB groß: zu groß zum Entpacken.
@@ -25,6 +35,28 @@ app.save_from_retroarch_kept_in_sync	Spielstand von RetroArch - wird abgeglichen
 app.save_imported_from	Spielstand importiert aus %s
 app.stop_mystery_gift_first	Beende zuerst Mystery Gift.
 app.stop_the_two_player_game_on	Beende zuerst das Zwei-Spieler-Spiel auf dieser Vita.
+app.sync_both	Beide Stände zur selben Zeit geändert: beide behalten, Kopien in backups, nichts überschrieben
+app.sync_both_failed	Beide Stände zur selben Zeit geändert, Sicherung nicht möglich
+app.sync_copy_failed	RetroArchs neuerer Stand ließ sich nicht kopieren: nichts überschrieben (%s)
+app.sync_differ	Dein Stand hier und der von RetroArch (%s) sind verschieden: beide behalten, nichts überschrieben
+app.sync_differ_failed	Dein Stand und der von RetroArch sind verschieden, Sicherung nicht möglich
+app.sync_export_already	Schon vorhanden: %s
+app.sync_export_failed	Nicht exportiert (%s): nichts geändert
+app.sync_export_no_backup	Nicht exportiert: die Datei dort ließ sich nicht sichern (%s)
+app.sync_export_no_save	Dieses Spiel hat noch keinen Spielstand
+app.sync_export_ok	Kopie gespeichert: %s
+app.sync_export_owned	%s.sav gehört dem %s-Spiel gleichen Namens
+app.sync_export_plain	Der Spielstand ist schon eine normale Datei: %s
+app.sync_nothing_overwritten	%s: nichts überschrieben (%s)
+app.sync_now_also	Spielstand jetzt auch in %s, RetroArch kann ihn nutzen
+app.sync_now_also_older	Spielstand jetzt auch in %s, für RetroArch (dessen alter liegt in backups)
+app.sync_ours_newer	Dein Stand hier ist neuer: der alte von RetroArch liegt in backups
+app.sync_ours_no_backup	Dein Spielstand ließ sich nicht sichern
+app.sync_ra_copy_failed	Kopie für RetroArch ließ sich nicht schreiben
+app.sync_ra_newer	Neuerer Stand von RetroArch - wird abgeglichen
+app.sync_ra_newer_not_used	Neuerer Stand von RetroArch nicht verwendet: deiner ließ sich nicht sichern
+app.sync_ra_no_backup	RetroArchs Spielstand ließ sich nicht sichern
+app.sync_ra_older_no_backup	RetroArchs älterer Stand ließ sich nicht sichern
 app.the_7z_file_could_not_be	Die .7z-Datei ließ sich nicht öffnen.
 app.the_game_could_not_be_read	das Spiel ließ sich nicht lesen
 app.the_game_in_it_could_not	Das Spiel darin ließ sich nicht entpacken.
@@ -61,6 +93,27 @@ btntest.rear_top_right	HINTEN OBEN RECHTS
 btntest.right_left_rewind_right_fast_forward	Rechts: links Zurückspulen, rechts Vorspulen
 btntest.right_stick	RECHTER STICK
 btntest.sticks_and_touch	STICKS UND TOUCH
+bubble.a_tap_on_it_opens_this_game	Ein eigenes Symbol neben deinen anderen Apps. Ein Tippen darauf öffnet dieses Spiel dort, wo du aufgehört hast.
+bubble.add	Zum Home-Bildschirm
+bubble.adding	%s kommt auf den Home-Bildschirm
+bubble.home_screen_icon	Symbol auf dem Home-Bildschirm
+bubble.keep_it	Behalten
+bubble.making_the_icon	Das Symbol wird erstellt...
+bubble.not_on_the_home_screen	Nicht auf dem Home-Bildschirm
+bubble.on_the_home_screen	Auf dem Home-Bildschirm
+bubble.one_moment	Einen Moment...
+bubble.put_the_file_back	Leg die Datei zurück, dann geht das Symbol wieder.
+bubble.remove	Vom Home-Bildschirm nehmen
+bubble.remove_the_icon	Symbol entfernen
+bubble.removing	%s wird vom Home-Bildschirm genommen
+bubble.that_file_name_cannot_have_one	Dieser Dateiname kann kein Symbol haben.
+bubble.that_is_the_most	Mehr als %d Symbole gehen nicht. Entferne zuerst eins.
+bubble.the_icon_could_not_be_written	Das Symbol ließ sich nicht auf die Karte schreiben.
+bubble.the_memory_card_is_too_full	Die Speicherkarte ist zu voll für ein Symbol.
+bubble.this_game_was_not_found	Dieses Spiel wurde nicht gefunden
+bubble.vitadhoc_closes_for_a_moment	VitAdhoc schließt sich kurz und kommt zurück.
+bubble.vitadhoc_is_not_installed	VitAdhoc ist nicht installiert. Installiere es wieder und tippe dann auf dieses Symbol.
+bubble.your_game_and_its_saves_stay	Das Spiel und seine Spielstände bleiben, wenn du das Symbol entfernst.
 cheats.6_or_8_letters_game_genie	6 oder 8 Buchstaben (Game Genie) oder AAAA:VV (RAM). + zwischen Codes.
 cheats.8_digits_gameshark_or_3_3	8 Ziffern (GameShark) oder 3-3-3 Ziffern (Game Genie). + zwischen Codes.
 cheats.8_digits_space_4_digits_codebreaker	8 Ziffern, Leerzeichen, 4 Ziffern (CodeBreaker) oder 8 Ziffern (GameShark, Action Replay). + zwischen Zeilen.
@@ -221,6 +274,7 @@ hint.sq_save_r_undo_o_back	{sq} Speichern   R Zurücknehmen   {o} Zurück
 hint.to_leave_hold_start_select_or	Verlassen: START + SELECT halten oder Finger auf diese Zeile
 hint.tri_add_a_code_select_find	{tri} Code hinzufügen   SELECT Finden   START Suchen   {o} Zurück
 hint.up_down_scroll_l_r_page	UP/DOWN Scrollen   L/R Seite   {o} Zurück
+hint.x_add_o_back	{x} Hinzufügen   {o} Zurück
 hint.x_add_remove_sq_rename_tri	{x} Hinzuf./Entf.   {sq} Umbenennen   {tri} Löschen   {o} Zurück
 hint.x_back_o_back	{x} Zurück   {o} Zurück
 hint.x_change_dpad_move_change_o	{x} Ändern   DPAD Bewegen/Ändern   {o} Zurück
@@ -246,6 +300,7 @@ hint.x_open_and_join_o_back	{x} Öffnen und beitreten   {o} Zurück
 hint.x_open_dpad_move_o_back	{x} Öffnen   DPAD Bewegen   {o} Zurück
 hint.x_open_o_back_auto_fire	{x} Öffnen   {o} Zurück      Dauerfeuer für A und B
 hint.x_rebind_sq_none_tri_default	{x} Neu belegen   {sq} Keine   {tri} Standard   {o} Zurück      leer = aus
+hint.x_remove_o_back	{x} Entfernen   {o} Zurück
 hint.x_reset_o_back_blank_disabled	{x} Zurücksetzen   {o} Zurück      leer = aus
 hint.x_retry_missing_dpad_move_o	{x} Fehlende erneut   DPAD Bewegen   {o} Zurück
 hint.x_select_dpad_change_o_resume	{x} Auswählen   DPAD Ändern   {o} Weiter
@@ -330,7 +385,7 @@ home.settings	Optionen
 home.slot	Slot %d
 home.star	Stern
 home.starred	Favoriten
-home.start_over	Neu starten
+home.start_over	Titelbildschirm
 home.step	Schritt
 home.the_games_you_have_not_started	Hier erscheinen noch nicht gestartete Spiele.
 home.the_games_you_play_show_up	Hier erscheinen deine Spiele, das letzte zuerst.
@@ -500,14 +555,21 @@ mgift.not_listening	Hört nicht zu
 mgift.open_mystery_gift_in_the_game	Öffne MYSTERY GIFT im Spiel
 mgift.this_game_has_no_wireless	Dieses Spiel hat kein Wireless
 mgift.waiting_for_a_gift	Warte auf ein Geschenk
+notice.it_was_not_finished_please_try	Es wurde nicht fertig. Bitte versuch es noch einmal.
 notice.please_try_again_in_a_moment	Bitte versuche es gleich noch einmal.
 notice.storage_is_still_busy	Speicher noch beschäftigt
 notice.the_file_may_be_damaged_or	Die Datei ist evtl. beschädigt oder kein Spiel für diese Konsole.
 notice.the_game_was_closed	Das Spiel wurde geschlossen
+notice.the_home_screen_is_full	Der Home-Bildschirm ist voll. Lösche zuerst einige Apps.
+notice.the_icon_could_not_be_added	Das Symbol ließ sich nicht hinzufügen
+notice.the_icon_could_not_be_removed	Das Symbol ließ sich nicht entfernen
+notice.the_installer_was_not_allowed	Das Installationsprogramm durfte nicht starten.
 notice.the_launch_file_could_not_be	Die Startdatei ließ sich nicht schreiben.
 notice.the_launcher_s_path_was_used	Der Pfad des Launchers wurde genau so verwendet.
+notice.the_system_said_no	Das System hat abgelehnt (%s, 0x%08X).
 notice.the_two_player_game_could_not	Das Zwei-Spieler-Spiel ließ sich nicht starten
 notice.this_game_could_not_be_started	Dieses Spiel ließ sich nicht starten
+notice.turn_on_enable_unsafe_homebrew	Schalte Enable Unsafe Homebrew in HENkaku Settings ein.
 notice.use_same_wi_fi_or_online	Nutze Gleiches WLAN oder Online für zwei Spieler.
 online.a_compressed_zip_or_7z_cannot_be	Ein gepacktes .zip oder .7z kann hier nicht geprüft werden. Entpacke das Spiel in deinen Spieleordner.
 online.a_game	ein Spiel
@@ -845,6 +907,7 @@ settings.account	Konto
 settings.achievement_indicators	Erfolgs-Marker
 settings.achievements	Erfolge
 settings.ambient_glow	Umgebungslicht
+settings.bezel_fit	Bild in Rahmen einpassen
 settings.button_mapping	Tastenbelegung
 settings.button_test	Tastentest
 settings.camera	Kamera
@@ -855,6 +918,7 @@ settings.controls	STEUERUNG
 settings.cover_picture	Coverbild
 settings.covers	Cover
 settings.cpu_speed	CPU-Takt
+settings.crt_curve	CRT-Wölbung
 settings.crt_mask	CRT-Maske
 settings.direction	Richtung
 settings.display	ANZEIGE
@@ -900,6 +964,7 @@ settings.help.auto_games_that_use_the_zapper	Auto: Spiele mit Zapper nutzen den 
 settings.help.auto_on_where_the_game_has	Auto: an, wo das Spiel eine hat. Ab nächstem Start.
 settings.help.auto_suits_most_fewer_frames_react	Auto passt meist. Weniger Frames reagieren schneller, mehr sind flüssiger.
 settings.help.auto_uses_the_vita_s_fourth	Auto: nutzt den vierten Kern der Vita, wenn es klappt. Ab nächstem Spiel.
+settings.help.bezel_fit	Rahmen mit durchsichtigem Fenster: Das Bild wird hineingepasst.
 settings.help.bigger_text_in_the_menus_of	Größerer Text in den Menüs der App und der Player.
 settings.help.black_and_white_games_grey_or	Schwarzweiß-Spiele: Grau oder der Farbton des Original-LCD. Farbspiele behalten ihre.
 settings.help.brighter_text_and_clearer_edges_in	Hellerer Text und klarere Kanten in den Menüs der App und der Player.
@@ -914,6 +979,7 @@ settings.help.colours_exactly_as_the_game_sends	Farben genau so, wie das Spiel s
 settings.help.controller_a_zapper_game_is_played	Controller: Ein Zapper-Spiel wird mit dem Pad gespielt. Beim nächsten Spielstart.
 settings.help.copy_saves_and_states_from_the	Kopiere Spielstände und Savestates von der Vita, die in deinem Raum teilt.
 settings.help.cross_is_a_and_confirms_in	Kreuz ist A und bestätigt in Menüs. Kreis ist B.
+settings.help.crt_curve	Wölbt das Bild wie eine Bildröhre, mit runden dunklen Ecken. 1 ist leicht, 10 stark.
 settings.help.dark_lines_between_the_rows_like	Dunkle Linien zwischen den Zeilen wie bei einem TV. 1 schwach, 10 stark.
 settings.help.dark_or_light_menus	Dunkle oder helle Menüs.
 settings.help.darkens_a_thin_line_under_every	Dunkelt unter jeder Pixelzeile eine dünne Linie ab.
@@ -945,6 +1011,7 @@ settings.help.how_large_the_game_is_drawn	Wie groß das Spiel gezeichnet wird. 3
 settings.help.how_much_sunlight_the_cartridge_s	Wie viel Sonnenlicht der Solarsensor des Moduls sieht.
 settings.help.how_strongly_a_turn_or_a	Wie stark eine Drehung oder Neigung spürbar ist.
 settings.help.how_this_game_links_link_cable	Wie dieses Spiel verbindet: Link-Kabel oder Wireless Adapter.
+settings.help.import_save	X: Spielstand aus import/ oder anderem Emulator
 settings.help.measured_mhz	Gemessen: %u MHz%s
 settings.help.measured_not_known	Gemessen: unbekannt
 settings.help.mmpx_at_twice_its_size_crisp	MMPX in doppelter Größe: knackige Pixelgrafik, schonend für die Vita.
@@ -961,7 +1028,7 @@ settings.help.off_try_this_if_the_picture	Aus: Probiere das, falls das Bild je P
 settings.help.only_start_select_or_l_r	Nur START + SELECT (oder L + R + START) öffnet das Menü.
 settings.help.pictures_a_game_prints_are_saved	Von Spielen gedruckte Bilder landen in prints/. Aus während einer Verbindung.
 settings.help.play_this_game_with_a_friend	Spiele dieses Spiel mit einem Freund: Einer hostet, der andere tritt bei. Beide brauchen dasselbe Spiel.
-settings.help.put_a_png_in_ux0_data	Lege ein PNG in ux0:data/GBAdhoc/overlays/, um das Spiel zu rahmen.
+settings.help.put_a_png_in_ux0_data	Lege Rahmen-PNGs in ux0:data/GBAdhoc/overlays/ und wähle hier eines.
 settings.help.redraws_curves_and_diagonals_smoothly_the	Zeichnet Kurven und Diagonalen glatt neu. Am aufwendigsten.
 settings.help.rest_on_a_game_in_the	Verweile im Startbildschirm auf einem Spiel, und die letzten zehn Sekunden davon laufen im Hintergrund.
 settings.help.restart_the_app_to_apply	. App neu starten zum Anwenden
@@ -1027,14 +1094,17 @@ settings.help.x_a_copy_retroarch_can_use	X: eine Kopie, die RetroArch nutzen kan
 settings.help.x_a_picture_of_your_own	{x}: ein eigenes Bild als Cover des in der Liste gewählten Spiels.
 settings.help.x_a_plain_sav_beside_the_game	X: eine einfache .sav neben dem Spiel (mGBA, SameBoy...).
 settings.help.x_add_a_folder_ux0_roms	{x}: Ordner hinzufügen (ux0:ROMS/GBA) oder einen zum Entfernen wählen.
+settings.help.x_an_icon_for_the_game_picked	{x}: ein Symbol für dieses Spiel auf dem Home-Bildschirm.
 settings.help.x_check_now_off_no_check	{x}: jetzt prüfen. Aus: keine Prüfung, außer auf Wunsch.
 settings.help.x_check_now_once_a_day	{x}: jetzt prüfen. Einmal täglich fragt es GitHub nach einem neueren VitAdhoc.
 settings.help.x_type_a_folder_ux0_pictures	{x}: Ordner eingeben (ux0:pictures/VitAdhoc). Leer: screenshots/.
-settings.help.your_picture_from_overlays_over_the	Dein Bild aus overlays/ über dem Spiel (gba.png, gb.png, gbc.png oder sein Name).
+settings.help.your_picture_from_overlays_over_the	Ein Rahmen aus overlays/ über dem Spiel. Auto nimmt das PNG mit Spiel- oder Konsolennamen.
 settings.help.your_retroachievements_org_account	Dein Konto auf retroachievements.org.
 settings.help.zapper_touch_the_screen_to_aim	Zapper: Zielen und Schießen per Touchscreen. Beim nächsten Spielstart.
 settings.high_contrast	Hoher Kontrast
+settings.home_screen_icon	Home-Symbol
 settings.image_quality	Bildqualität
+settings.import_save	Spielstand importieren
 settings.interface	OBERFLÄCHE
 settings.join_a_share	Freigabe beitreten
 settings.join_online	Online beitreten
@@ -1067,7 +1137,7 @@ settings.save_type	Speichertyp
 settings.scanlines	Scanlines
 settings.screen	Bildschirm
 settings.screen_fill	Bildfüllung
-settings.screen_overlay	Bildschirm-Overlay
+settings.screen_overlay	Rahmen
 settings.screen_size	Bildgröße
 settings.screenshot_button_combo	Screenshot-Tasten
 settings.screenshot_folder	Screenshot-Ordner
@@ -1087,6 +1157,7 @@ settings.two_players	Zwei Spieler
 settings.value.444_mhz_standard	444 MHz (Standard)
 settings.value.500_mhz_fast	500 MHz (schnell)
 settings.value.accurate	Genau
+settings.value.added	Hinzugefügt
 settings.value.all_games	alle %s-Spiele
 settings.value.as_held_at_the_start	wie anfangs gehalten
 settings.value.as_the_vita	 (wie die Vita)
@@ -1128,6 +1199,7 @@ settings.value.marquee	Vitrine
 settings.value.min	%d Min.
 settings.value.most_played_first	meistgespielt zuerst
 settings.value.no_game	kein Spiel
+settings.value.none	Keins
 settings.value.none_shade	keine (Grauton)
 settings.value.normal	Normal
 settings.value.normal_pitch	, normale Tonhöhe
@@ -1386,6 +1458,8 @@ toast.hardcore_mode_rewind_is_off	Hardcore-Modus: Zurückspulen aus
 toast.hardcore_mode_starting_from_the_save	Hardcore-Modus: Start vom Spielstand
 toast.hardcore_mode_states_cannot_be_loaded	Hardcore-Modus: Savestates nicht ladbar
 toast.horizontal_circle_a_cross_b	Quer: Kreis = A, Kreuz = B
+toast.is_off_the_home_screen	%s ist vom Home-Bildschirm genommen
+toast.is_on_the_home_screen	%s ist auf dem Home-Bildschirm
 toast.joined	%s beigetreten
 toast.joined_2	%s ist %s beigetreten
 toast.leaderboard_attempt	Bestenlistenversuch: %s
@@ -1425,6 +1499,7 @@ toast.patched_since_it_was_left_starting	Seitdem gepatcht: Start vom Spielstand
 toast.pause_is_off_during_a_link	Pause ist bei Verbindung aus
 toast.player_2_plays_on_the_touch	Spieler 2 spielt auf dem Touchscreen
 toast.press_the_same_button_again_to	Gleiche Taste nochmal: von RetroAchievements abmelden
+toast.press_up_again_to_start_at	Noch einmal Hoch: ab Titel starten, Weiter wird ersetzt
 toast.print_could_not_be_saved	Ausdruck ließ sich nicht speichern
 toast.printed_saved_to_prints	Gedruckt: in prints gespeichert
 toast.retroachievements	RetroAchievements: %s

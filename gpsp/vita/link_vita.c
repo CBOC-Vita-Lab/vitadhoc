@@ -499,8 +499,12 @@ static const char *backend_name(void)
       : "interp";
 }
 
-/* The GBA BIOS the core will run: the player's file, or the built-in one.
- * Two consoles with different BIOSes are two different machines. */
+extern uint8_t open_gba_bios_rom[0x4000];     /* bios_data.S */
+
+/* The GBA BIOS the core will run: the player's file, or the built-in one
+ * (which some games get even with a file; it changed in 2.0.5, and with it
+ * how long a call takes).  Two consoles with different BIOSes are two
+ * different machines. */
 static uint32_t bios_word(void)
 {
    static uint8_t buf[0x4000];
@@ -515,7 +519,7 @@ static uint32_t bios_word(void)
          crc = fe_crc32(0, buf, sizeof(buf));
       fclose(f);
    }
-   return crc;
+   return fe_crc32(crc, open_gba_bios_rom, sizeof(open_gba_bios_rom));
 }
 
 static void compat_make(void)

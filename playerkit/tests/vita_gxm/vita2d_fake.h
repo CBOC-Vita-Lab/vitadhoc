@@ -34,6 +34,7 @@ void clear(uint32_t abgr);
 const std::vector<TexDraw> &tex_draws();
 const uint32_t *framebuffer();             /* 960x544, 0xAABBGGRR, alpha forced 255 */
 int bad_calls();                           /* null/invalid arguments seen by the fake */
+int mesh_draws();                          /* textured triangle strips drawn (the CRT curve) */
 
 }  // namespace fakegxm
 

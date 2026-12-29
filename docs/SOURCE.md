@@ -2,14 +2,14 @@
 
 | Item | Value |
 | --- | --- |
-| Version | 2.0.4 |
-| Package | `VitAdhoc.vpk`, SHA-256 `e1c33161aae7ca25ebead1ab3f6c08f1a6e24d390f1eaf2a07b8ceadc10d0806` |
-| Runtime (`eboot.bin`) | SHA-256 `d4368ee6af55939927401ae2903d4089b01f453b619fb33a33f5a8813aea705e` |
-| SNES player (`snes.bin`) | SHA-256 `233c07ab43f66036ad9d22560e8e09373b8c7ed8941885de3db9bc670d17dee9` |
-| Sega player (`md.bin`) | SHA-256 `66307ef22f12d33fe1ffebfdd5df547b6a99a3acf3a6e492d977bcc8522ff217` |
+| Version | 2.0.5 |
+| Package | `VitAdhoc.vpk`, SHA-256 `8ea8ce99dde71d7c573eb2833ee7cb1de95f6116418aa1659d4223b29a7289f3` |
+| Runtime (`eboot.bin`) | SHA-256 `25fe7c15898d273eca80e53634123990401eb33544e2a4ca738089427f133f94` |
+| SNES player (`snes.bin`) | SHA-256 `fec50a18ebcdcaeb27f2829e10aa5bbe2a854d1854f91d851895a7b2930481c1` |
+| Sega player (`md.bin`) | SHA-256 `16e4a52ce53221f0ee9781f609f44857fd3bf5a170687f6a560a3e90b24e1065` |
 | Title ID | `GBAD00001` (existing data layout: `ux0:data/GBAdhoc/`) |
-| Source | The `v2.0.4` tag |
-| Build command | `make -C gpsp/vita -j2 vpk BIOS= VITASDK=/opt/vitasdk GIT_VERSION=2.0.4` (also builds `snes/vita` and `md/vita`, single job; it also needs `MBEDTLS=<prefix>`, see Version 2.0 below) |
+| Source | The `v2.0.5` tag |
+| Build command | `make -C gpsp/vita -j2 vpk BIOS= VITASDK=/opt/vitasdk GIT_VERSION=2.0.5` (also builds `snes/vita` and `md/vita`, single job; it also needs `MBEDTLS=<prefix>`, see Version 2.0 below) |
 | Toolchain | VitaSDK `0.20260926.321` ([Building](BUILDING.md) has the pins) |
 
 `GIT_VERSION` supplies the version label written in the app log.
@@ -17,9 +17,9 @@
 The VPK's 66 entries include the main runtime (`eboot.bin`), the SNES player (`snes.bin`), the Sega player (`md.bin`), original app
 artwork, fonts, 8 interface language catalogues, databases and readable license/attribution notices. `snes.bin` is a
 separate program built only from `snes/` (Snes9x 1.63 and our MIT frontend), and `md.bin` is a separate program built only from `md/` (Genesis Plus GX and our MIT frontend);
-neither contains code from `gpsp/`, and their licences travel as
-`licenses/Snes9x-LICENSE.txt` and `licenses/GenesisPlusGX-LICENSE.txt`. Package checks verify all three program hashes,
-the title ID (`GBAD00001`), `APP_VER` (`02.04`), safe archive paths and matching notices. No commercial game,
+`snes.bin` and `md.bin` contain no code from `gpsp/`, and their licences travel as
+`licenses/Snes9x-LICENSE.txt` and `licenses/GenesisPlusGX-LICENSE.txt`. Package checks verify every program's hash,
+the title ID (`GBAD00001`), `APP_VER` (`02.05`), safe archive paths and matching notices. No commercial game,
 save file or proprietary BIOS is included; the open-source GBA BIOS is built in.
 The install ZIP includes the same VPK and the corresponding source.
 
@@ -30,7 +30,7 @@ TLS 3.6.8 prefix built from the pinned source by `tools/online/build-mbedtls.py`
 (commit `82e69999f91126589a28b70dd75b69fbcabe2711`, tag `mbedtls-3.6.8`, unpatched; `gpsp/vita/deps/lock.json`):
 
 `python3 tools/online/build-mbedtls.py --target vita --work <dir>`, then
-`make -C gpsp/vita -j2 vpk BIOS= VITASDK=/opt/vitasdk MBEDTLS=<dir>/mbedtls/vita GIT_VERSION=2.0.4`
+`make -C gpsp/vita -j2 vpk BIOS= VITASDK=/opt/vitasdk MBEDTLS=<dir>/mbedtls/vita GIT_VERSION=2.0.5`
 
 The VPK gains the Mbed TLS notice (`licenses/MbedTLS-LICENSE.txt`); the hashes in
 the table above are filled in at release by `tools/pin-release.py`. The room

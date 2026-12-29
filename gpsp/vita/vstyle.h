@@ -103,6 +103,9 @@ enum
    VS_ICONS
 };
 void vs_icon(int id, float cx, float cy, float size, uint32_t rgba);
+/* The icon's own 64 x 64 coverage bytes, rows *stride apart (for a picture
+ * made in memory, bubble_art.h). */
+const uint8_t *vs_icon_bits(int id, int *stride);
 /* 1 = VS_I_BTN_X and VS_I_BTN_O are drawn exchanged (A and B buttons). */
 void vs_set_face_swap(int swap);
 /* The wordmark, `h` px tall with its top-left at x, y; returns its width. */

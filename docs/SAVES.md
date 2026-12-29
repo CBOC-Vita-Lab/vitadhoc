@@ -128,6 +128,30 @@ To do it with no menu: copy the game's save file, rename it to the name the
 other emulator wants (`Game.srm` for RetroArch and most others, `Game.sav` for
 mGBA/BGB/SameBoy), and put it where that emulator looks.
 
+## A save from another emulator
+
+A game with **no save yet** takes one at its start (copied, never moved) from, in
+this order: the data folder's `import/` (`Game.gba.sav`, `Game.gba.srm`,
+`Game.sav`, `Game.srm`; the file is then renamed `*.imported`), `Game.srm` (Game
+Boy: also `Game.sav`) beside the game, then the newest of RetroArch's
+(`savefile_directory` from `retroarch.cfg` too) and Emu4Vita++'s
+(`ux0:data/EMU4VITAPLUS/<core>/savefiles/Game/Game.srm`). A file with nothing
+saved in it (all `FF` or `00`) or of a size the game cannot load is passed over.
+Only a save taken from RetroArch's own file is kept in step with it; when the
+save came from `import/` or Emu4Vita++ and RetroArch has a different one, both
+are kept (Export save puts yours there).
+
+A game that **has a save** keeps it. To put another in its place: Settings >
+This game > **Import save from another emulator** (press again to undo), then
+close the game and start it again. The same places are searched, and the app says
+so when what it found is older than the game's own save. At that next start the
+old save is copied to `backups/` (verified) and only then replaced; if that
+cannot be done, nothing changes and the import is dropped. The "Continue" point
+of the old save is set aside (`.rsm.pre-import`) so the game starts from the
+imported save; save states keep whatever save they were made with, so loading an
+old one can bring the old save back. If a file waits in `import/` for a game that
+has a save, the app says so at the game's start.
+
 ## Backups and restoring one
 
 `backups/` in the app's data folder holds `<file name>.<8 hex digits of its
@@ -143,4 +167,5 @@ files that were beside the game, moved after a verified copy).
 ## In the log
 
 `save_census`, `save_export`, `save_backup`, `save_sync_out`,
-`save_sync_conflict`, `save_tidy`, `save_import`.
+`save_sync_conflict`, `save_tidy`, `save_import`, `save_import_stage`,
+`save_import_apply`.

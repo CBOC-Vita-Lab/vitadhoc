@@ -132,10 +132,22 @@ void vid_set_look(int color, int ghost);
 /* 1 = the hints' circle and cross (and the home screen's button icons) are
  * drawn exchanged, for a player whose Circle is the confirm button. */
 void vid_set_face_glyphs(int swap);
-/* SCREEN OVERLAY: a picture of the player's (PNG, any size, drawn over the
- * whole screen with its own transparency) on top of the game -- a bezel, a
- * Game Boy shell, a dot-matrix mask.  NULL or "" removes it.  0 = shown. */
+/* The bezel: a PNG over the whole screen (playerkit/src/pk_bezel.h), "" or
+ * NULL = none.  vid_set_overlay waits for the load (-1 = the file is refused);
+ * vid_set_overlay_async does not (the menu: the old one stays until the new
+ * one is read).  When it has a see-through window and fit is on (default), the
+ * picture is sized into the window.  vid_overlay_preview draws a small screen
+ * with the bezel on it at x, y, w, h of the UI's 480 x 272. */
 int  vid_set_overlay(const char *png_path);
+void vid_set_overlay_async(const char *png_path);
+void vid_set_overlay_fit(int on);
+int  vid_overlay_window(vid_rect_t *out);
+int  vid_overlay_preview(int x, int y, int w, int h);
+/* CRT curve 0 (off) .. 10 (playerkit/src/pk_curve.h), and a touch of the screen
+ * mapped back through it for a picture of w x h. */
+void vid_set_curve(int strength);
+int  vid_overlay_curve(void);
+void vid_picture_unwarp(unsigned w, unsigned h, int *x, int *y);
 /* SCANLINES and LCD GRID, 0..10 each (0 off), independent of each other and
  * of the filter: drawn over the picture however it was made. */
 void vid_set_overlays(int scan, int grid);

@@ -26,6 +26,7 @@
 #include "fxinst.h"
 #include "fxemu.h"
 #include "host.h"
+#include "promote.h"
 #include "s9x_mt.h"
 #include "s9x_ahead.h"
 #include <atomic>
@@ -302,6 +303,7 @@ int snes_host_load_rom_mem(const uint8_t *data, size_t size, const char *rom_pat
 	size_t sz = snes_host_sram_size();
 	if (sz) {
 		std::vector<uint8_t> sv;
+		if (!g_srm_path.empty()) recover_aside(g_srm_path);
 		if (!g_srm_path.empty() && read_file(g_srm_path.c_str(), sv)) {
 			size_t c = sv.size() < sz ? sv.size() : sz;
 			memcpy(Memory.SRAM, sv.data(), c);
@@ -723,28 +725,6 @@ static int put_file(const char *p, const uint8_t *d, size_t n)
 	return 0;
 }
 
-/* Put tmp in place of dest. rename over an existing file is not guaranteed on every
- * platform (the Vita's); then the old file is moved aside, never deleted first. */
-static bool promote(const char *tmp, const char *dest)
-{
-	if (rename(tmp, dest) == 0) return true;
-	int en = errno;
-	std::string old = std::string(dest) + ".old";
-	struct stat st;
-	bool had = stat(dest, &st) == 0;
-	if (!had) { errno = en; return false; }
-	remove(old.c_str());
-	if (rename(dest, old.c_str()) != 0) { errno = en; return false; }
-	if (rename(tmp, dest) != 0) {
-		en = errno;
-		rename(old.c_str(), dest);
-		errno = en;
-		return false;
-	}
-	remove(old.c_str());
-	return true;
-}
-
 /* A file `dst` that holds exactly d[0..n): written beside it, read back, put in place, read back. */
 static bool write_verified(const std::string &dst, const uint8_t *d, size_t n, const char **step, int *en)
 {
@@ -1117,6 +1097,7 @@ int snes_host_cheats_load(const char *root)
 	g_ch_dir = std::string(root) + "/cheats";
 	g_ch_path = g_ch_dir + "/" + g_rom_stem + ".cht";
 	struct stat st;
+	recover_aside(g_ch_path);
 	if (stat(g_ch_path.c_str(), &st) != 0) return 0;   /* no file yet: an empty list */
 	std::vector<uint8_t> raw;
 	if (st.st_size > 0 && (st.st_size > (4 << 20) || !read_file(g_ch_path.c_str(), raw))) {

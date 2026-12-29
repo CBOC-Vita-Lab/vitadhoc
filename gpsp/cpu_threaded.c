@@ -3150,7 +3150,9 @@ void translate_icache_sync() {
 // Code emitted in the RAM cache has tags (16 bit values) in the mirror tag ram
 // that indicate that the address contains code. The following values are used:
 // 0x0000 : this is just data (never translated)
-// 0x00XX : not used (since first byte is zero)
+// 0x0001 : SMC_STM_MARK, left by a block store that is writing over code, for
+//          its last word to see; gone with the flush that store then causes
+// 0x00XX : not used otherwise (since first byte is zero)
 // 0x0101 : this is code that is not the start of a translated block
 // 0xXXXX : this is the start of a translated block, starting from 0xFFFF downwards
 //          LSB is always set (we decrement by two) to ensure both bytes != 0
@@ -3165,6 +3167,11 @@ void translate_icache_sync() {
 #define CODE_TAG_BLOCK32   0x01010101
 
 #define VALID_TAG(tagn) (tagn > LAST_TAG_NUM)
+
+/* A flush clears the tags from the lowest to the highest translated pc, plus
+ * the last instruction and the marks of one block store (15 words). */
+#define SMC_STM_MARK  0x0001
+#define SMC_TAG_SLACK (8 + 64)
 
 /* (The direct-link/stable-thunk cross-check, and every other illegal SMC flag
  * combination, is now asserted together in gpsp_profile.h.) */
@@ -3244,6 +3251,121 @@ inline static ramtag_type* get_ram_tag(u16 tagval) {
   s16 tgidx = (s16)(tagval);
   return &tbl[tgidx >> 1];  /* Since LSB is always 1 and thus unused */
 }
+
+/* RAM_ALIAS_BLOCKS: code run through a RAM mirror is translated at the pc it
+ * runs at, apart from the code at the home address.
+ *
+ * EWRAM repeats every 256 KiB and IWRAM every 32 KiB, so one RAM word has many
+ * pcs, and code can depend on which one it runs at: a relative branch, `mov
+ * lr, pc`.  Pokemon Monomyth copies an overlay to EWRAM and runs it at
+ * 0x02F0xxxx because a Thumb BL reaches IWRAM (0x0300xxxx) from there.  Taking
+ * such a pc to its home address first (RAM_MIRROR_FIX below, as it was) sent
+ * those BLs into EWRAM data: the first trainer battle froze (issue 27).
+ *
+ * The tag array has one tag per RAM halfword and it keeps serving the home
+ * address.  A block that starts at another alias has its tag here, by pc.
+ * What it covers is marked in the tag array like any code, so a store, STM or
+ * DMA through any alias is still seen, and the flush it causes empties this
+ * table with the tags.  A program that never runs a mirror never gets here. */
+#if !defined(GPSP_NO_RAM_MIRROR_FIX) && !defined(SMC_PARTIAL) && \
+    !defined(SMC_PARTIAL_SAFE)
+#define RAM_ALIAS_BLOCKS
+#endif
+
+#ifdef RAM_ALIAS_BLOCKS
+#define RAM_ALIAS_BITS 13
+#define RAM_ALIAS_SIZE (1u << RAM_ALIAS_BITS)
+#define RAM_ALIAS_MAX  (RAM_ALIAS_SIZE - RAM_ALIAS_SIZE / 8)
+typedef struct { u32 pc; u32 gen; u16 tag[2]; } ram_alias_type;
+static ram_alias_type ram_alias_tab[RAM_ALIAS_SIZE];
+static u32 ram_alias_n, ram_alias_gen = 1;
+u32 ram_alias_blocks, ram_alias_peak, ram_alias_full;   /* counters */
+
+#define RAM_PC_IS_ALIAS(pc) \
+  ((pc) & (((pc) >> 24) == 2 ? 0x00FC0000u : 0x00FF8000u))
+
+static void ram_alias_reset(void)
+{
+  if (!ram_alias_n)
+    return;
+  if (ram_alias_n > ram_alias_peak)
+    ram_alias_peak = ram_alias_n;
+  ram_alias_n = 0;
+  if (!++ram_alias_gen) {
+    memset(ram_alias_tab, 0, sizeof(ram_alias_tab));
+    ram_alias_gen = 1;
+  }
+}
+
+/* The tag of the block that starts at a RAM pc (28 bits).  With add, an alias
+ * gets an entry if it has none, NULL when the table is full. */
+static u16 *ram_tag_at(u32 pc, bool add)
+{
+  static u16 none[2];
+  u32 i;
+  if (!RAM_PC_IS_ALIAS(pc))
+    return (pc >> 24) == 2 ? (u16 *)(ewram + (pc & 0x3FFFF) + 0x40000)
+                           : (u16 *)(iwram + (pc & 0x7FFF));
+  i = (pc * 2654435761u) >> (32 - RAM_ALIAS_BITS);
+  while (ram_alias_tab[i].gen == ram_alias_gen) {
+    if (ram_alias_tab[i].pc == pc)
+      return ram_alias_tab[i].tag;
+    i = (i + 1) & (RAM_ALIAS_SIZE - 1);
+  }
+  if (!add) {
+    none[0] = 0;
+    return none;
+  }
+  if (ram_alias_n >= RAM_ALIAS_MAX)
+    return NULL;
+  ram_alias_n++;
+  ram_alias_blocks++;
+  ram_alias_tab[i].pc = pc;
+  ram_alias_tab[i].gen = ram_alias_gen;
+  ram_alias_tab[i].tag[0] = ram_alias_tab[i].tag[1] = 0;
+  return ram_alias_tab[i].tag;
+}
+#define RAM_ALIAS_RESET() ram_alias_reset()
+
+/* Does a RAM block's direct exit lead to another mirror than the block's own?
+ * Real code stays in the mirror it runs at or calls a home address; data that
+ * the scan follows behind a routine (a mixer's samples) branches anywhere.
+ * One tag for all mirrors kept what such data reaches within the RAM's size;
+ * with a translation a mirror there is no such bound: the exits' exits filled
+ * the cache, four times over, and the lookup gave up and reset the game.  So
+ * these exits go through the dispatcher and cost nothing until taken
+ * (GBAdhoc d9052db does the same on MIPS). */
+static inline int ram_exit_strays(u32 pc, u32 target)
+{
+  u32 t = target & 0x0FFFFFFFu, region = t >> 24;
+  return (region == 2 || region == 3) && RAM_PC_IS_ALIAS(t) &&
+         ((t ^ pc) & (region == 2 ? 0x0FFC0000u : 0x0FFF8000u));
+}
+#define RAM_STRAY_EXITS(type)                                                 \
+  for(i = 0; ram_region && i < (s32)external_block_exit_position; i++)        \
+  {                                                                           \
+    if(external_block_exits[i].branch_source &&                               \
+       ram_exit_strays(block_start_pc, external_block_exits[i].branch_target))\
+    {                                                                         \
+      u32 pc = external_block_exits[i].branch_target;                         \
+      translation_target = translation_ptr;                                   \
+      generate_translation_gate(type);                                        \
+      generate_branch_patch_unconditional(                                    \
+        external_block_exits[i].branch_source, translation_target);           \
+      external_block_exits[i].branch_source = NULL;                           \
+    }                                                                         \
+  }
+/* A scan stops where the home address's does, and never leaves the region
+ * (the last mirror is followed by other memory, not by a mirror). */
+#define RAM_SCAN_STOP(end)                                                    \
+  (ram_region && (!((end) & 0x00FFFFFFu) ||                                   \
+   (((end) >> 24) == 2 ? ((end) & 0x3FFFF) == 0x3FFF0                         \
+                       : ((end) & 0x7FFF) == 0x7FF0)))
+#else
+#define RAM_ALIAS_RESET() do { } while (0)
+#define RAM_STRAY_EXITS(type)
+#define RAM_SCAN_STOP(end) ((end) == 0x3007FF0 || (end) == 0x203FFF0)
+#endif
 
 #ifdef SMC_PARTIAL_SAFE
 u32 smc_partial_active;
@@ -3871,7 +3993,7 @@ u32 smc_partial_emergencies;
 
 typedef struct
 {
-  u32 key;        /* canonical pc | thumb */
+  u32 key;        /* pc | thumb (a mirror's pc is another block) */
   u32 end;        /* block_end_pc */
   u32 src;        /* offset of the source copy in smcr_srcb */
   u32 src_hash;   /* fast pre-filter hash of guest bytes [pc, end) */
@@ -3986,7 +4108,7 @@ static inline u32 smcr_hashf(u32 key)
   return (key * 2654435761u) >> (32 - SMCR_HASH_BITS);
 }
 
-/* Guest source bytes and tag bytes of a canonical RAM pc. */
+/* Guest source bytes and tag bytes of a RAM pc (any mirror). */
 static inline u8 *smcr_mem(u32 pc)
 {
   return (pc >> 24) == 3 ? iwram + 0x8000 + (pc & 0x7FFF)
@@ -4196,7 +4318,7 @@ static void smcr_flush_tags(void)
   if (iwram_code_max) {
     if(iwram_code_max > iwram_code_min) {
       iwram_code_min &= ~15U;
-      iwram_code_max = MIN(iwram_code_max + 8, 0x8000);
+      iwram_code_max = MIN(iwram_code_max + SMC_TAG_SLACK, 0x8000);
       memset(&iwram[iwram_code_min], 0, iwram_code_max - iwram_code_min);
       smc_flush_bytes += iwram_code_max - iwram_code_min;
     } else {
@@ -4208,7 +4330,7 @@ static void smcr_flush_tags(void)
   if (ewram_code_max) {
     if(ewram_code_max > ewram_code_min) {
       ewram_code_min &= ~15U;
-      ewram_code_max = MIN(ewram_code_max + 8, 0x40000);
+      ewram_code_max = MIN(ewram_code_max + SMC_TAG_SLACK, 0x40000);
       memset(&ewram[0x40000 + ewram_code_min], 0, ewram_code_max - ewram_code_min);
       smc_flush_bytes += ewram_code_max - ewram_code_min;
     } else {
@@ -4224,6 +4346,7 @@ static void smcr_flush_tags(void)
   ewram_code_min = ~0U;
   ewram_code_max =  0U;
   ram_block_tag = INITIAL_TOP_TAG;
+  RAM_ALIAS_RESET();
   smcr_vptr = 0;
   smcr_vgen++;
 }
@@ -4557,6 +4680,24 @@ static u32 smcr_translate(u32 pc, u32 thumb, u32 redo)
   }
 }
 
+/* A flush clears the tags between the lowest and the highest code address. */
+static void smcr_note_range(u32 pc, u32 last)
+{
+  u32 size = pc >= 0x3000000 ? 0x8000 : 0x40000;
+  u32 lo = pc & (size - 1), hi = last & (size - 1);
+  if (hi < lo) {                /* past the region's end, on at its start */
+    lo = 0;
+    hi = size - 4;
+  }
+  if (pc >= 0x3000000) {
+    iwram_code_min = MIN(lo, iwram_code_min);
+    iwram_code_max = MAX(hi, iwram_code_max);
+  } else {
+    ewram_code_min = MIN(lo, ewram_code_min);
+    ewram_code_max = MAX(hi, ewram_code_max);
+  }
+}
+
 /* The tags and the code range the full-flush build's scan_block and
  * update_pc_limits write for this block (smc_write_*_yes). */
 static void smcr_tag(const smcr_desc *d, u32 thumb)
@@ -4584,13 +4725,7 @@ static void smcr_tag(const smcr_desc *d, u32 thumb)
       if (!*t) *t = CODE_TAG_BLOCK16;
     }
   }
-  if (pc >= 0x3000000) {
-    iwram_code_min = MIN(pc & 0x7FFF, iwram_code_min);
-    iwram_code_max = MAX(last & 0x7FFF, iwram_code_max);
-  } else {
-    ewram_code_min = MIN(pc & 0x3FFFF, ewram_code_min);
-    ewram_code_max = MAX(last & 0x3FFFF, ewram_code_max);
-  }
+  smcr_note_range(pc, last);
 }
 
 static int smcr_push_exits(const smcr_desc *d, u32 thumb)
@@ -4620,6 +4755,7 @@ static u8 *smcr_lookup(u32 pc, u32 thumb, u16 *tagp)
     } else {
       allocate_tag_arm(tagp);
     }
+    smcr_note_range(pc, pc);    /* a flush before smcr_tag must see it */
     te = get_ram_tag(*tagp);
     if ((u8 *)te < ram_translation_ptr)
       return smcr_emergency("tag table met kept code");
@@ -4804,7 +4940,11 @@ static void smcr_verify_state(const char *where)
     ramtag_type *te;
     if (d->gen != smcr_vgen)
       continue;
+#ifdef RAM_ALIAS_BLOCKS
+    if (*ram_tag_at(pc, false) != d->tag)
+#else
     if (*(u16 *)smcr_tagp(pc) != d->tag)
+#endif
       smcr_verify_fail(where, "start tag", pc, d->tag);
     te = get_ram_tag(d->tag);
     (void)te;
@@ -4823,7 +4963,8 @@ static void smcr_verify_state(const char *where)
   }
   for (h = 0; h < (0x8000 + 0x40000) / 2; h++) {
     a = h < 0x4000 ? 0x3000000 + h * 2 : 0x2000000 + (h - 0x4000) * 2;
-    if (*(u16 *)smcr_tagp(a) && !(cov[h >> 3] & (1u << (h & 7))))
+    if (*(u16 *)smcr_tagp(a) && *(u16 *)smcr_tagp(a) != SMC_STM_MARK &&
+        !(cov[h >> 3] & (1u << (h & 7))))
       smcr_verify_fail(where, "tag without a live block", a,
                        *(u16 *)smcr_tagp(a));
   }
@@ -4992,11 +5133,15 @@ static int lz_try_ram_exit(u8 *src, u32 target, u32 thumb, s32 exit_idx)
   {
     u32 c = GBA_PC(target) & (thumb ? ~1u : ~3u);
     u16 *tagp;
+#ifdef RAM_ALIAS_BLOCKS
+    tagp = ram_tag_at(c, false);
+#else
 #if !defined(GPSP_NO_RAM_MIRROR_FIX)
     c &= (region == 2) ? 0x0203FFFFu : 0x03007FFFu;
 #endif
     tagp = (region == 2) ? (u16 *)(ewram + (c & 0x3FFFF) + 0x40000)
                          : (u16 *)(iwram + (c & 0x7FFF));
+#endif
     if (VALID_TAG(*tagp)) {
       ramtag_type *te = get_ram_tag(*tagp);
       if (thumb ? te->offset_thumb : te->offset_arm)
@@ -5217,21 +5362,45 @@ u32 function_cc arm_lookup_mem_pc(u32 host_lr)
  * aliases, it stores a pc computed there and compares it with the canonical
  * one, and re-pastes its loop on every mismatch (a RAM flush each time).
  *
- * The lookup now translates the CANONICAL pc for every alias (one AND in the
- * RAM case), so the block, its extents and the pc values it computes are the
- * same whichever alias reached it.  Code that really runs at an alias now sees
- * canonical pc values where the GBA would show the alias; upstream took that
- * trade and no game is known to depend on it.  Not ported: the second half of
- * upstream's change (an exit to an aliased pc is linked lazily through a
- * dispatch island), which is MIPS-only emitter work: here the eager link
- * resolves to the canonical block, which is already translated or is the
- * same translation the unfixed code would have made at the alias.
- * -DGPSP_NO_RAM_MIRROR_FIX turns it off. */
+ * Here every alias has its own translation (RAM_ALIAS_BLOCKS above), so the pc
+ * values a block computes are those of the pc it runs at and no caller meets
+ * another alias's code.  Before, the lookup took every alias to the home
+ * address (one AND), which Pokemon Monomyth cannot live with; the MIPS partial
+ * retirement still does.  -DGPSP_NO_RAM_MIRROR_FIX: one tag for all aliases, the
+ * first one that asks decides, as upstream. */
 #if !defined(GPSP_NO_RAM_MIRROR_FIX)
 #define RAM_MIRROR_CANON(region, pc)                                          \
   ((pc) &= ((region) == 2) ? 0x0203FFFFu : 0x03007FFFu)
 #else
 #define RAM_MIRROR_CANON(region, pc) ((void)0)
+#endif
+
+#ifdef RAM_ALIAS_BLOCKS
+/* A full table is a full cache: flush, and the caller's lookup starts again. */
+static void ram_alias_overflow(void)
+{
+  ram_alias_full++;
+  flush_ram_full++;
+#if defined(SMC_RANGE) && SMC_RANGE
+  smcr_trace('F');
+  if (smcr_on) {
+    smcr_virtual_flush();
+    return;
+  }
+#endif
+  flush_translation_cache_ram();
+}
+#define RAM_LOOKUP_TAG(region, pc)                                            \
+  u16 *tagp = ram_tag_at(pc, true);                                           \
+  if (!tagp) {                                                                \
+    ram_alias_overflow();                                                     \
+    return NULL;                                                              \
+  }
+#else
+#define RAM_LOOKUP_TAG(region, pc)                                            \
+  RAM_MIRROR_CANON(region, pc);                                               \
+  u16 *tagp = ((region) == 2) ? (u16 *)(ewram + ((pc) & 0x3FFFF) + 0x40000)   \
+                              : (u16 *)(iwram + ((pc) & 0x7FFF))
 #endif
 
 #define block_lookup_translate_builder(type)                                  \
@@ -5249,9 +5418,7 @@ u8 function_cc *block_lookup_translate_##type(u32 pc)                         \
     case 0x2:                                                                 \
     case 0x3:                                                                 \
     {                                                                         \
-      RAM_MIRROR_CANON(pcregion, pc);                                         \
-      u16* tagp = (pcregion == 2) ? (u16 *)(ewram + (pc & 0x3FFFF) + 0x40000) \
-                                  : (u16 *)(iwram + (pc & 0x7FFF));           \
+      RAM_LOOKUP_TAG(pcregion, pc);                                           \
       ramtag_type* trentry;                                                   \
       SMCR_RAM_LOOKUP(pc, tagp);                                              \
       SMC_RESTORE_RETIRED_TAG_##type(pc, tagp);                               \
@@ -5841,9 +6008,13 @@ static void adc_put(u32 thumb, u32 pc, u8 *ret)
     u32 c = key;
     u16 *tagp;
     ramtag_type *te;
+#ifdef RAM_ALIAS_BLOCKS
+    tagp = ram_tag_at(c, false);
+#else
     RAM_MIRROR_CANON(region, c);
     tagp = region == 2 ? (u16 *)(ewram + (c & 0x3FFFF) + 0x40000)
                        : (u16 *)(iwram + (c & 0x7FFF));
+#endif
     if (!VALID_TAG(*tagp))
       return;
     te = get_ram_tag(*tagp);
@@ -6614,7 +6785,7 @@ static inline int entry_gate_has(u32 pc)
     block_data[block_data_position].update_cycles = 0;                        \
     block_data_position++;                                                    \
     if((block_data_position == MAX_BLOCK_SIZE) ||                             \
-     (block_end_pc == 0x3007FF0) || (block_end_pc == 0x203FFF0) ||            \
+     RAM_SCAN_STOP(block_end_pc) ||                                           \
      SMC_SCAN_PAST_SP(block_end_pc))                                          \
     {                                                                         \
       scan_exit_reason = (block_data_position == MAX_BLOCK_SIZE)              \
@@ -6631,6 +6802,25 @@ static inline int entry_gate_has(u32 pc)
 
 #define thumb_fix_pc()                                                        \
   pc &= ~0x01                                                                 \
+
+/* A RAM block ends after this much host code.  1024 instructions of data run as
+ * code can come to more than the RAM cache holds, and then no flush makes room
+ * for them. */
+#define MAX_BLOCK_CODE (64 * 1024)
+#define BLOCK_CODE_LIMIT()                                                    \
+  if (ram_region && pc != block_end_pc &&                                     \
+      translation_ptr - block_code > MAX_BLOCK_CODE) {                        \
+    block_end_pc = pc;                                                        \
+    scan_exit_reason = SMC_SCAN_MAXSIZE;                                      \
+  }
+
+/* RAM code that never branches wraps round its region for ever, and only a
+ * branch looks at the cycles: a guest that ran wild that way kept the frame from
+ * ending.  So the blocks that such code cannot get past look too: those cut off
+ * for their length and those at the end of the region. */
+#ifndef generate_event_check
+#define generate_event_check(type)
+#endif
 
 #define update_pc_limits()                                                    \
 if (ram_region && !SMCR_REAL()) {                                             \
@@ -6663,10 +6853,32 @@ if (ram_region && !SMCR_REAL()) {                                             \
 #define translate_vram_entry(type)
 #endif
 
+/* The last blocks the guest asked for that had no translation yet, with their
+ * frame (stuck.c): new ground, so the way a guest that ran wild went. */
+#define XLAT_TRAIL_N 16
+static u32 xlat_trail_pc[XLAT_TRAIL_N], xlat_trail_frame[XLAT_TRAIL_N];
+static u32 xlat_trail_n;
+#define XLAT_TRAIL(pc)                                                        \
+  if (translate_depth == 1) {                                                 \
+    xlat_trail_pc[xlat_trail_n % XLAT_TRAIL_N] = (pc);                        \
+    xlat_trail_frame[xlat_trail_n++ % XLAT_TRAIL_N] = frame_counter;          \
+  }
+/* Oldest first; returns how many. */
+u32 gpsp_xlat_trail(u32 *pc, u32 *frame, u32 n)
+{
+  u32 k = MIN(MIN(n, (u32)XLAT_TRAIL_N), xlat_trail_n), i;
+  for (i = 0; i < k; i++) {
+    pc[i] = xlat_trail_pc[(xlat_trail_n - k + i) % XLAT_TRAIL_N];
+    frame[i] = xlat_trail_frame[(xlat_trail_n - k + i) % XLAT_TRAIL_N];
+  }
+  return k;
+}
+
 bool translate_block_arm(u32 pc, bool ram_region)
 {
   DRPH_SCOPE(DRPH_XLAT);
   JCTR(0);
+  XLAT_TRAIL(pc);
   JD_BLOCK(translate_depth);
   LZ_NOTE_BLOCK();
   u32 opcode = 0;
@@ -6725,6 +6937,7 @@ bool translate_block_arm(u32 pc, bool ram_region)
    * translation_ptr); it is recorded as one span at commit. */
   u8 *jit_emit_start = translation_ptr;
 #endif
+  u8 *block_code = translation_ptr;
   DRPROF_NOTE(translation_ptr, DRC_PROLOGUE);
   generate_block_prologue();
 
@@ -6793,6 +7006,7 @@ bool translate_block_arm(u32 pc, bool ram_region)
       readaddress32(pc_address_block, (pc & 0x7FFF)), 0xF));
     translate_arm_instruction();
     block_data_position++;
+    BLOCK_CODE_LIMIT();
 
     /* If it went too far the cache needs to be flushed and the process
        restarted. Because we might already be nested several stages in
@@ -6853,6 +7067,10 @@ bool translate_block_arm(u32 pc, bool ram_region)
      * `else` above used to guard only its first one. */
     DRPROF_NOTE(translation_ptr, DRC_TAIL);
     SMC_GATE_CHARGE_TAIL();
+    if (ram_region && (scan_exit_reason == SMC_SCAN_MAXSIZE ||
+                       RAM_SCAN_STOP(block_end_pc))) {
+      generate_event_check(arm);
+    }
     generate_translation_gate(arm);
   }
 
@@ -6944,6 +7162,7 @@ bool translate_block_arm(u32 pc, bool ram_region)
    * Worst case is MAX_EXITS islands of 16 bytes = 512 B, and the loop above
    * can only claim an exit this one would (their region sets are disjoint), so
    * the two together stay inside TRANSLATION_CACHE_LIMIT_THRESHOLD's 2 KB. */
+  RAM_STRAY_EXITS(arm);
   for(i = 0; i < external_block_exit_position; i++)
   {
     if (!external_block_exits[i].branch_source)
@@ -7014,6 +7233,7 @@ bool translate_block_thumb(u32 pc, bool ram_region)
 {
   DRPH_SCOPE(DRPH_XLAT);
   JCTR(1);
+  XLAT_TRAIL(pc | 1);
   JD_BLOCK(translate_depth);
   LZ_NOTE_BLOCK();
   u32 opcode = 0;
@@ -7070,6 +7290,7 @@ bool translate_block_thumb(u32 pc, bool ram_region)
    * translation_ptr); it is recorded as one span at commit. */
   u8 *jit_emit_start = translation_ptr;
 #endif
+  u8 *block_code = translation_ptr;
   DRPROF_NOTE(translation_ptr, DRC_PROLOGUE);
   generate_block_prologue();
 
@@ -7130,6 +7351,7 @@ bool translate_block_thumb(u32 pc, bool ram_region)
 #endif
     translate_thumb_instruction();
     block_data_position++;
+    BLOCK_CODE_LIMIT();
 
     /* If it went too far the cache needs to be flushed and the process
        restarted. Because we might already be nested several stages in
@@ -7184,6 +7406,10 @@ bool translate_block_thumb(u32 pc, bool ram_region)
   {
     DRPROF_NOTE(translation_ptr, DRC_TAIL);
     SMC_GATE_CHARGE_TAIL();   /* braced for the same reason as the ARM side */
+    if (ram_region && (scan_exit_reason == SMC_SCAN_MAXSIZE ||
+                       RAM_SCAN_STOP(block_end_pc))) {
+      generate_event_check(thumb);
+    }
     generate_translation_gate(thumb);
   }
 
@@ -7271,6 +7497,7 @@ bool translate_block_thumb(u32 pc, bool ram_region)
    * Worst case is MAX_EXITS islands of 16 bytes = 512 B, and the loop above
    * can only claim an exit this one would (their region sets are disjoint), so
    * the two together stay inside TRANSLATION_CACHE_LIMIT_THRESHOLD's 2 KB. */
+  RAM_STRAY_EXITS(thumb);
   for(i = 0; i < external_block_exit_position; i++)
   {
     if (!external_block_exits[i].branch_source)
@@ -7433,7 +7660,7 @@ void flush_translation_cache_ram(void)
   if (iwram_code_max) {
     if(iwram_code_max > iwram_code_min) {
       iwram_code_min &= ~15U;
-      iwram_code_max = MIN(iwram_code_max + 8, 0x8000);
+      iwram_code_max = MIN(iwram_code_max + SMC_TAG_SLACK, 0x8000);
       memset(&iwram[iwram_code_min], 0, iwram_code_max - iwram_code_min);
       smc_flush_bytes += iwram_code_max - iwram_code_min;
     } else {
@@ -7446,7 +7673,7 @@ void flush_translation_cache_ram(void)
   if (ewram_code_max) {
     if(ewram_code_max > ewram_code_min) {
       ewram_code_min &= ~15U;
-      ewram_code_max = MIN(ewram_code_max + 8, 0x40000);
+      ewram_code_max = MIN(ewram_code_max + SMC_TAG_SLACK, 0x40000);
       memset(&ewram[0x40000 + ewram_code_min], 0, ewram_code_max - ewram_code_min);
       smc_flush_bytes += ewram_code_max - ewram_code_min;
     } else {
@@ -7464,6 +7691,7 @@ void flush_translation_cache_ram(void)
   ewram_code_min = ~0U;
   ewram_code_max =  0U;
   ram_block_tag = INITIAL_TOP_TAG;
+  RAM_ALIAS_RESET();
 #ifdef SMC_RETIRE_WINDOW
   /* Every RAM block is gone; from here on each one is noted iff partial
    * retirement is active. */
@@ -9256,6 +9484,7 @@ void init_dynarec_caches(void)
 #endif
   memset(iwram, 0, 0x8000);
   memset(&ewram[0x40000], 0, 0x40000);
+  RAM_ALIAS_RESET();
 
   ewram_code_min = 0;
   ewram_code_max = 0x40000;

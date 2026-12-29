@@ -87,6 +87,7 @@ CHANGE_MAP = [
     ("gpsp/vita/tests/upscale/", {"cover"}),
     ("gpsp/vita/tests/gamedb/", {"gamedb"}),
     ("gpsp/vita/tests/library/", {"library", "online"}),
+    ("gpsp/vita/tests/bubble/", {"bubble"}),
     ("gpsp/vita/tests/onlineconn/", {"online"}),
     ("gpsp/vita/tests/onlinehttp/", {"online"}),
     ("gpsp/netdrv/", {"gpsp", "link", "online"}),
@@ -237,6 +238,16 @@ STEPS = [
          "vita/tests/savesync/test_legacy_heal.c vita/save_sync.c frontend-common/fe_util.c "
          "-o {out}/bin/save-legacy-heal && {out}/bin/save-legacy-heal",
          "quick", {"gpsp", "save"}, inputs=["gpsp/"], cwd="gpsp", requires=CC),
+    Step("save-import", "save sync: another emulator's save: where it is found, Import save, never a file lost",
+         "mkdir -p {out}/bin && gcc -Wall -Wextra -Werror -I vita -I frontend-common "
+         "vita/tests/savesync/test_save_import.c vita/save_sync.c frontend-common/fe_util.c "
+         "-o {out}/bin/save-import && {out}/bin/save-import",
+         "quick", {"gpsp", "save"}, inputs=["gpsp/"], cwd="gpsp", requires=CC),
+    Step("save-import-faults", "save sync: Import save with the power cut, the card silent or full at every operation",
+         "mkdir -p {out}/bin && gcc -Wall -Wextra -Werror -I vita -I frontend-common "
+         "vita/tests/savesync/test_save_import_faults.c frontend-common/fe_util.c "
+         "-o {out}/bin/save-import-faults && {out}/bin/save-import-faults",
+         "default", {"gpsp", "save"}, inputs=["gpsp/"], cwd="gpsp", requires=CC),
     Step("local-save-fail", "local link: a second game's save is never lost (save_write)",
          "mkdir -p {out}/bin && gcc -Wall -Wextra -Werror -no-pie -DVITA -I vita -I psp "
          "-I frontend-common -I libretro/libretro-common/include -I . "
@@ -270,11 +281,19 @@ STEPS = [
          "mkdir -p {out}/bin && gcc -Wall -Wextra -I vita -I frontend-common "
          "vita/tests/playlog/test_play_log.c vita/play_log.c vita/i18n.c -o {out}/bin/play-log && {out}/bin/play-log",
          "quick", {"gpsp", "save"}, inputs=["gpsp/"], cwd="gpsp", requires=CC),
+    Step("list-load-error", "play log, collections: a list the card will not open is never saved over",
+         "mkdir -p {out}/bin && gcc -Wall -Wextra -Ivita -Ifrontend-common "
+         "vita/tests/playlog/test_load_error.c vita/play_log.c vita/i18n.c frontend-common/fe_collect.c "
+         "-o {out}/bin/list-load-error && {out}/bin/list-load-error",
+         "quick", {"gpsp", "app"}, inputs=["gpsp/"], cwd="gpsp", requires=CC),
     Step("update-ver", "update check: version compare and the release JSON (test_update_ver.c)",
          "mkdir -p {out}/bin && gcc -Wall -Wextra -Werror -fsanitize=address,undefined -I vita "
          "vita/tests/update/test_update_ver.c vita/update_ver.c -o {out}/bin/update-ver && "
          "ASAN_OPTIONS=detect_leaks=0 {out}/bin/update-ver",
          "quick", {"gpsp", "online"}, inputs=["gpsp/"], cwd="gpsp", requires=CC),
+    Step("bubble", "home screen icons: the package against vita-mksfoex, vita-pack-vpk and Pillow, the installer over a pretend console (test_bubble.py)",
+         "python3 -I gpsp/vita/tests/bubble/test_bubble.py",
+         "quick", {"gpsp", "app", "bubble"}, inputs=["gpsp/", "playerkit/"], requires=CC + CXX + PIL, group=GROUP_TMP),
     Step("apng", "clip export: the APNG writer, decoded with PIL (test_apng.c, test_apng.py)",
          "python3 -I gpsp/vita/tests/apng/test_apng.py",
          "quick", {"gpsp", "clip"}, inputs=["gpsp/"], requires=CC),
@@ -387,6 +406,10 @@ STEPS = [
          "python3 app_tests.py x86 --only census", "quick", APP_TAGS | {"app"}, cwd="gpsp/vita/hostcore",
          inputs=["gpsp/", "nes/"], deps=["build-hostcore-x86", "build-testrom"],
          requires=PIL, group=GROUP_HOST, parse="app", timeout=1800),
+    Step("app-bubble", "home screen icons in the app: add, tap, moved, missing, remove (app_tests.py --only bubble)",
+         "python3 app_tests.py x86 --only bubble", "default", APP_TAGS | {"app", "bubble"}, cwd="gpsp/vita/hostcore",
+         inputs=["gpsp/", "nes/"], deps=["build-hostcore-x86", "build-testrom"],
+         requires=PIL, group=GROUP_HOST, parse="app", timeout=1800),
     # the four Sega consoles in the library and the md.bin launch protocol (host twin; md.bin itself is not run)
     Step("app-sega", "Genesis, Master System, Game Gear, SG-1000 in the app (app_tests.py --only sega_library,sega_session)",
          "python3 app_tests.py x86 --only sega_library,sega_session", "quick", APP_TAGS | {"app"}, cwd="gpsp/vita/hostcore",
@@ -438,6 +461,14 @@ STEPS = [
     Step("artfetch", "cover art fetch: worker, HTTP parser, paused batches (test_artfetch.py)",
          "python3 gpsp/vita/tests/artfetch/test_artfetch.py", "default", {"gpsp", "cover"},
          inputs=["gpsp/"], requires=CC, parse="unittest"),
+    Step("cover-preload", "covers read ahead of the Home row: order, no folder listing, replaced, remembered",
+         "mkdir -p {out}/bin && gcc -O1 -Wall -I vita -I psp -I frontend-common "
+         "vita/tests/preload/test_cover_preload.c vita/cover_preload.c psp/stb_impl.c "
+         "-Wl,--wrap=opendir -lm -lpthread -o {out}/bin/cover-preload && {out}/bin/cover-preload",
+         "quick", {"gpsp", "cover"}, inputs=["gpsp/"], cwd="gpsp", requires=CC),
+    Step("looks", "CRT curve geometry and bezel files (looks_test.c, ASan + UBSan)",
+         "make -C gpsp/vita/tests/looks test; rc=$?; make -C gpsp/vita/tests/looks clean >/dev/null 2>&1; exit $rc",
+         "default", {"gpsp", "app"}, inputs=["gpsp/", "playerkit/"], requires=CC, group=GROUP_MAKE),
     Step("upscale", "cover upscalers: xBRZ and the Vita path (upscale_test.c)",
          "make -C gpsp/vita/tests/upscale upscale_test && cd gpsp/vita/tests/upscale && ./upscale_test; "
          "rc=$?; make -C gpsp/vita/tests/upscale clean >/dev/null 2>&1; exit $rc",

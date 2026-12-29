@@ -232,6 +232,9 @@ fi
 # a CD audio track; clearly marked as not a BIOS, refused as a BIOS unless forced). The reader checks (cd_test) compare the table of contents, the data
 # sectors and the audio samples byte for byte; the machine checks run the stand-in on both CPUs. A real BIOS plus a real disc is a test for the owner's
 # Vita (what this does NOT cover: a game booting, the real BIOS's disc handling, the BIOS's own backup RAM format).
+# 13a. the disc's descriptors taken away under the reader (a Vita after sleep): the reads still return the file's bytes
+( cd "$T" && ${CC:-cc} -O1 -I"$HERE/../core" -I"$HERE/../core/cd_hw" -I"$HERE/../core/cd_hw/libchdr/include" -I"$HERE/../core/cd_hw/libchdr/deps/zlib" "$HERE/cdio_reopen_test.c" "$HERE/../core/cd_hw/cdio.c" -lpthread -o cdio_reopen_test && ./cdio_reopen_test ) >"$T/reopen.log" 2>&1 && ok "Sega CD: reads work again after the descriptors were lost" || { cat "$T/reopen.log"; bad "Sega CD reads after lost descriptors"; }
+
 if command -v python3 >/dev/null; then
 	CD="$T/cd"; mkdir -p "$CD"
 	python3 -I "$HERE/tools/mkscd.py" standin "$CD/standin.bin" && python3 -I "$HERE/tools/mkscd.py" discs "$CD/discs" || bad "Sega CD fixtures (mkscd.py)"

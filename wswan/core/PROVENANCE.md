@@ -56,3 +56,8 @@ a rollback). Marked `CBOC-Vita`:
   impulse width are written beyond it). `wswan/sound.c` (`WSwan_SoundFlush`): the read limit counts stereo frames, not int16 values.
 - `wswan/gfx.c`: sprite base and the mono colour map are masked as the port writes do. `wswan/v30mz.c`: the cycle counter loaded is held to
   [-1024, 0]; the segment register field of `MOV r/m, sreg` is 2 bits (it indexed past the 4 entry table, also for a game).
+
+## Taken from upstream since the pin
+
+The zero-cycle guard of `7025a20` (`v30mz.c`; test `wswan/twin/tests/zero_cycle.py`), narrowed: it charges only a run of more than 16 such
+opcodes, as upstream's also slows a working game's `cli; hlt` wait loop by a cycle a turn.

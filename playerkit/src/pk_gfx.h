@@ -11,6 +11,7 @@
 #define PK_GFX_H
 
 #include <stddef.h>
+#include "pk_curve.h"
 #include <stdint.h>
 #include <string>
 #include <vector>
@@ -67,6 +68,9 @@ public:
 	 * (vita2d's multiply blend on the console). The CRT mask. The default draws nothing. */
 	virtual void tex_draw_mul(Texture *t, float sx, float sy, float sw, float sh,
 	                          float dx, float dy, float dw, float dh) { (void) t; (void) sx; (void) sy; (void) sw; (void) sh; (void) dx; (void) dy; (void) dw; (void) dh; }
+
+	/* tex_draw_mul bent with the CRT curve: the mesh's strip (pk_curve.h, u/v in texels). The default draws nothing. */
+	virtual void tex_mesh_mul(Texture *t, const pkc_vert *v, int n) { (void) t; (void) v; (void) n; }
 
 	/* clip to a rectangle (lists that scroll); clip_off() lifts it */
 	virtual void clip(float x, float y, float w, float h) = 0;

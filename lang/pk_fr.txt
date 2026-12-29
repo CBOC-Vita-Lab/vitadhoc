@@ -154,6 +154,7 @@ menu.auto_adapts_to_keep_60_fps	Auto s'adapte pour tenir 60 i/s ; lissage si pos
 menu.back	Retour
 menu.back_to_the_game	Retour au jeu
 menu.back_to_the_game_list	Retour à la liste des jeux ?
+menu.bends_the_picture_like_a_crt_tube	Courbe l'image comme un tube CRT, coins sombres arrondis. 1 est léger, 10 fort.
 menu.bigger_text_in_the_menus_of	Texte plus grand dans les menus de l'app et des lecteurs.
 menu.bilinear	Bilinéaire
 menu.brighter_text_and_clearer_edges_in	Texte plus clair et contours plus nets dans les menus de l'app et des lecteurs.
@@ -179,6 +180,7 @@ menu.controls_reset_to_the_defaults	Commandes réinitialisées
 menu.controls_save_failed	Commandes non enregistrées : %s
 menu.could_not_change_slot_lock	Impossible de modifier le verrou de l'emplacement
 menu.could_not_save_the_state_the	État non sauvegardé : le jeu n'a pas pu être capturé
+menu.crt_curve	Courbure CRT
 menu.crt_mask	Masque CRT
 menu.customised	Personnalisé
 menu.d_pad	Croix
@@ -420,6 +422,8 @@ patch.the_patched_rom_does_not_match	La ROM patchée ne correspond pas à la som
 patch.the_patched_rom_would_be_too	La ROM patchée serait trop grande
 patch.this_patch_was_made_for_a	Ce patch a été fait pour une autre ROM
 player.a_name_for_it_you_can	Un nom (tu peux le laisser vide)
+player.a_png_in_overlays_drawn_over	Un cadre d'overlays/ sur le jeu. Auto prend le PNG au nom du jeu ou de la console.
+player.bezel	Cadre
 player.brought_in_the_newer_retroarch_save	Sauvegarde RetroArch plus récente importée
 player.cancel_hint	%s : annuler
 player.cheat_added	Code ajouté et activé : %s
@@ -437,6 +441,7 @@ player.could_not_save_the_screen_settings	Réglages d'écran non enregistrés
 player.draws_each_picture_on_its_own	Dessine chaque image sur son propre thread : les effets lourds ne ralentissent pas le jeu. Désactive si l'image se comporte mal.
 player.european_games_run_at_50_hz	Les jeux européens tournent à 50 Hz. Le 50 Hz lissé les joue à leur vitesse réelle et égalise l'image : un rafraîchissement sur six mélange deux images. Le vrai 50 Hz répète une image sur six ; le 60 Hz rapide les accélère de 20 % comme sur un écran 60 Hz.
 player.fast_60_hz	60 Hz rapide
+player.fit_picture_to_bezel	Adapter l'image au cadre
 player.game_not_started_err	Ce jeu n'a pas pu être lancé : %s
 player.moved_old_states	%d anciens états déplacés vers les nouveaux emplacements
 player.moved_one_old_state	%d ancien état déplacé vers les nouveaux emplacements
@@ -476,6 +481,7 @@ player.true_50_hz	50 Hz réel
 player.two_player_game	Partie à deux
 player.unknown_error	erreur inconnue
 player.video_filter	Filtre vidéo
+player.when_a_bezel_has_a_see	Cadre avec fenêtre transparente : l'image est ajustée à l'intérieur.
 player.when_a_scene_is_too_heavy	Quand une scène est trop lourde pour chaque image, une image sur deux est affichée, régulièrement. Le jeu garde sa pleine vitesse.
 ra.achievement	Succès : %s (%u)
 ra.achievements_sent	Succès envoyés

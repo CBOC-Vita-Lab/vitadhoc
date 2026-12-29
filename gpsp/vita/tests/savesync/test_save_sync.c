@@ -96,6 +96,98 @@ int main(void)
    assert(get(src, c, sizeof c) == 32768 && c[0] == 0x22);
    save_sync_set_enabled(1);
 
+   /* a RetroArch save with a clock trailer after a SMALL save type (8 KB
+    * EEPROM, 32 KB SRAM, 64 KB flash): imported whole, the image holds the
+    * trailer's bytes past the save -- it must still be written back, with
+    * RetroArch's own trailer kept */
+   {
+      static const size_t core[] = { 512, 8192, 32768, 65536 };
+      unsigned k;
+      for (k = 0; k < 4; k++)
+      {
+         size_t n = core[k] + 16;
+         snprintf(src, sizeof src, "%s/ra/t%u.srm", root, k);
+         snprintf(save, sizeof save, "%s/roms/t%u.sav", root, k);
+         memset(a, 0x31, core[k]); memset(a + core[k], 0x5C, 16);
+         put(src, a, n); put(save, a, n); age(save, -9); age(src, -9);
+         save_sync_link(save, src);
+         save_sync_game_start(save, note, sizeof note);
+         /* the game saves: the app's file becomes the whole 128 KB image */
+         memset(b, 0xFF, 131072); memcpy(b, a, n); memset(b, 0x32, 100);
+         put(save, b, 131072);
+         app_battery_written(save);
+         assert(get(src, c, sizeof c) == n);
+         assert(!memcmp(c, b, core[k]));                  /* the new save */
+         assert(!memcmp(c + core[k], a + core[k], 16));   /* its clock */
+      }
+   }
+
+   /* power cut between the record's two renames: the record comes back */
+   {
+      char r[300], o[310];
+      struct stat st;
+      snprintf(r, sizeof r, "%s/saves-sync.txt", root);
+      snprintf(o, sizeof o, "%s.old", r);
+      assert(rename(r, o) == 0);
+      save_sync_init(root);
+      assert(stat(r, &st) == 0 && stat(o, &st) != 0);
+   }
+
+   /* RetroArch's own file, when a write of it was cut: between its renames (it
+    * is put back), and after them, before the record (no "newer" save) */
+   {
+      char o[400];
+      struct stat st;
+      snprintf(src, sizeof src, "%s/ra/cut.srm", root);
+      snprintf(save, sizeof save, "%s/roms/cut.sav", root);
+      memset(a, 0x41, 32784);
+      put(src, a, 32784); put(save, a, 32784); age(save, -9); age(src, -9);
+      save_sync_link(save, src);
+      save_sync_game_start(save, note, sizeof note);
+      snprintf(o, sizeof o, "%s.old", src);
+      assert(rename(src, o) == 0);
+      save_sync_game_start(save, note, sizeof note);
+      assert(get(src, c, sizeof c) == 32784 && c[0] == 0x41 && stat(o, &st) != 0);
+      memset(b, 0xFF, 131072); memcpy(b, a, 32784); memset(b, 0x42, 32768);
+      put(save, b, 131072); age(save, -5);
+      memcpy(c, b, 32768); memset(c + 32768, 0x41, 16);
+      put(src, c, 32784);                        /* ours, newer than the save */
+      save_sync_game_start(save, note, sizeof note);
+      assert(!strstr(note, "Newer save") && get(save, c, sizeof c) == 131072);
+      assert(get(src, c, sizeof c) == 32784 && c[0] == 0x42);
+   }
+
+   /* RetroArch started the game and saved nothing: its blank file is not a
+    * newer save */
+   snprintf(src, sizeof src, "%s/ra/blank.srm", root);
+   snprintf(save, sizeof save, "%s/roms/blank.sav", root);
+   memset(a, 0x43, 131072);
+   put(src, a, 131072); put(save, a, 131072); age(save, -9); age(src, -9);
+   save_sync_link(save, src);
+   save_sync_game_start(save, note, sizeof note);
+   memset(b, 0xFF, 131072); put(src, b, 131072);
+   save_sync_game_start(save, note, sizeof note);
+   assert(get(save, c, sizeof c) == 131072 && c[0] == 0x43);
+   assert(get(src, c, sizeof c) == 131072 && c[0] == 0x43);
+
+   /* no RetroArch on the card: a Game Boy game's plain copy is Game.sav, but
+    * not over another emulator's save of that name */
+   {
+      char gb[300], cmd2[1100];
+      snprintf(cmd2, sizeof cmd2, "mkdir -p %s/no-ra/roms", root); assert(!system(cmd2));
+      snprintf(cmd2, sizeof cmd2, "%s/no-ra", root);
+      save_sync_init(cmd2);
+      snprintf(gb, sizeof gb, "%s/no-ra/roms/G.gb", root);
+      snprintf(src, sizeof src, "%s/no-ra/roms/G.sav", root);
+      snprintf(save, sizeof save, "%s/no-ra/roms/G.gb.sav", root);
+      memset(a, 0x44, 32768); put(save, a, 32768); age(save, -9);
+      memset(b, 0x45, 32768); put(src, b, 32768);
+      save_sync_game_start(save, note, sizeof note);
+      assert(save_sync_heal_game(save, gb, SS_KIND_GB, note, sizeof note) == 3);
+      assert(get(src, c, sizeof c) == 32768 && c[0] == 0x45);
+      assert(get(save, c, sizeof c) == 32768 && c[0] == 0x44);
+   }
+
    { char cmd[1100]; snprintf(cmd, sizeof cmd, "rm -rf %s", root); (void)system(cmd); }
    puts("save sync: ok");
    return 0;

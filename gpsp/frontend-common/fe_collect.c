@@ -1,4 +1,5 @@
 /* fe_collect.c -- see fe_collect.h. */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -327,11 +328,17 @@ int fe_coll_load(fe_coll *c, const char *path)
    fe_coll_clear(c);
    if (side(path, ".old", old, sizeof(old)) != 0)
       return -1;
-   if (!exists(path) && exists(old))
+   errno = 0;
+   if (!exists(path) && errno == ENOENT && exists(old))
       rename(old, path);
    f = fopen(path, "rb");
    if (!f)
-      return 0;
+   {
+      if (errno == ENOENT)
+         return 0;
+      c->unread = 1;          /* there, not opened: never save over it */
+      return -1;
+   }
    while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
       fe_coll_feed(c, buf, n);
    if (ferror(f))

@@ -20,6 +20,26 @@ app.could_not_check_for_updates	Could not check for updates
 app.end_the_network_game_first	End the network game first.
 # context: snprintf in main_vita.c, fps_chip_frame
 app.fps	%u.%u fps (%u)
+# context: save_sync.c, save_sync_import_stage
+app.import_failed	Import failed: your save is unchanged
+# context: save_sync.c, save_sync_import_stage
+app.import_none	No other save found. Put one in import/
+# context: save_sync.c, save_sync_import_apply
+app.import_not_used	Import not possible: your save is unchanged
+# context: save_sync.c, save_sync_import_stage
+app.import_same	That save is the same as yours
+# context: save_sync.c, save_sync_import_stage; X is the Cross button
+app.import_staged	Save found, used at next start. X: undo
+# context: save_sync.c, save_sync_import_stage (older than the game's own); X is the Cross button
+app.import_staged_old	OLDER save found, used at next start. X: undo
+# context: save_sync.c, save_sync_import_stage
+app.import_undone	Import undone: your save stays
+# context: save_sync.c, save_sync_import_apply
+app.import_used	Imported save in use. Old one is in backups
+# context: save_sync.c, save_sync_import_apply
+app.import_used_new	Imported save in use
+# context: main_vita.c, save_import; Import save is the settings row
+app.import_waiting	Another save in import/: use Import save
 # context: main_vita.c, zip_unpack
 app.it_is_damaged_or_packed_in	It is damaged or packed in a way this app cannot read.
 # context: snprintf in main_vita.c, zip_unpack
@@ -52,6 +72,50 @@ app.save_imported_from	Save imported from %s
 app.stop_mystery_gift_first	Stop Mystery Gift first.
 # context: main_vita.c, menu_action
 app.stop_the_two_player_game_on	Stop the two-player game on this Vita first.
+# context: save_sync.c, a note in the game
+app.sync_both	Both saves changed at the same time - kept both, copies are in backups, nothing overwritten
+# context: save_sync.c, a note in the game
+app.sync_both_failed	Both saves changed at the same time and could not be backed up
+# context: save_sync.c, a note in the game; (%s) is a reason in English
+app.sync_copy_failed	RetroArch's newer save could not be copied - nothing was overwritten (%s)
+# context: save_sync.c, a note in the game
+app.sync_differ	Your save here and RetroArch's save (%s) differ - both kept, nothing overwritten
+# context: save_sync.c, a note in the game
+app.sync_differ_failed	Your save and RetroArch's differ and could not be backed up
+# context: save_sync.c, a note in the game; %s is a file
+app.sync_export_already	Already there: %s
+# context: save_sync.c, a note in the game; (%s) is a reason in English
+app.sync_export_failed	Not exported (%s) - nothing was changed
+# context: save_sync.c, a note in the game; (%s) is a reason in English
+app.sync_export_no_backup	Not exported: the file there could not be backed up (%s)
+# context: save_sync.c, a note in the game
+app.sync_export_no_save	This game has no save yet
+# context: save_sync.c, a note in the game; %s is a file
+app.sync_export_ok	Saved a plain copy: %s
+# context: save_sync.c, a note in the game
+app.sync_export_owned	%s.sav belongs to the %s game of the same name
+# context: save_sync.c, a note in the game; %s is a file
+app.sync_export_plain	The save is already a plain file: %s
+# context: save_sync.c, a note in the game; (%s) is a reason in English
+app.sync_nothing_overwritten	%s - nothing was overwritten (%s)
+# context: save_sync.c, a note in the game; %s is a file
+app.sync_now_also	Save is now also at %s, RetroArch can use it
+# context: save_sync.c, a note in the game; %s is a file
+app.sync_now_also_older	Save is now also at %s, RetroArch can use it (its older one is in backups)
+# context: save_sync.c, a note in the game
+app.sync_ours_newer	Your save here is newer - RetroArch's old one is in backups
+# context: save_sync.c, a note in the game
+app.sync_ours_no_backup	Your save could not be backed up
+# context: save_sync.c, a note in the game
+app.sync_ra_copy_failed	A copy of your save for RetroArch could not be written
+# context: save_sync.c, a note in the game
+app.sync_ra_newer	Newer save from RetroArch used - kept in sync
+# context: save_sync.c, a note in the game
+app.sync_ra_newer_not_used	A newer RetroArch save was not used: yours could not be backed up
+# context: save_sync.c, a note in the game
+app.sync_ra_no_backup	RetroArch's save could not be backed up
+# context: save_sync.c, a note in the game
+app.sync_ra_older_no_backup	RetroArch's older save could not be backed up
 # context: main_vita.c, arc_note
 app.the_7z_file_could_not_be	The .7z file could not be opened.
 # context: main_vita.c, patch_prepare
@@ -124,6 +188,48 @@ btntest.right_left_rewind_right_fast_forward	Right: left Rewind, right Fast-forw
 btntest.right_stick	RIGHT STICK
 # context: vid_text in ui_vita_btntest.h, screen_btntest
 btntest.sticks_and_touch	STICKS AND TOUCH
+# context: vw_wrap in ui_vita_bubble.h, bb_screen
+bubble.a_tap_on_it_opens_this_game	An icon of its own beside your other apps. A tap on it opens this game where you left off.
+# context: the row in ui_vita_bubble.h, bb_screen
+bubble.add	Add to home screen
+# context: what bubble.bin shows while it works (%s: the game)
+bubble.adding	Adding %s to the home screen
+# context: vw_head in ui_vita_bubble.h, bb_screen
+bubble.home_screen_icon	HOME SCREEN ICON
+# context: the circle button of the page in main_vita.c, bubble_lost_page
+bubble.keep_it	Keep it
+# context: vw_plate in ui_vita_bubble.h, bb_screen
+bubble.making_the_icon	Making the icon...
+# context: vid_text in ui_vita_bubble.h, bb_screen
+bubble.not_on_the_home_screen	Not on the home screen
+# context: vid_text in ui_vita_bubble.h, bb_screen
+bubble.on_the_home_screen	On the home screen
+# context: vw_plate in ui_vita_bubble.h, bb_screen; bubble.bin removing an icon whose game is gone
+bubble.one_moment	One moment...
+# context: main_vita.c, bubble_lost_page
+bubble.put_the_file_back	Put the file back and the icon works again.
+# context: the row in ui_vita_bubble.h, bb_screen
+bubble.remove	Remove from home screen
+# context: the cross button of the page in main_vita.c, bubble_lost_page
+bubble.remove_the_icon	Remove the icon
+# context: what bubble.bin shows while it works (%s: the game)
+bubble.removing	Removing %s from the home screen
+# context: snprintf in ui_vita_bubble.h, bb_go
+bubble.that_file_name_cannot_have_one	This file name cannot have an icon.
+# context: snprintf in ui_vita_bubble.h, bb_go
+bubble.that_is_the_most	%d icons is the most. Remove one first.
+# context: snprintf in ui_vita_bubble.h, bb_go
+bubble.the_icon_could_not_be_written	The icon could not be written to the card.
+# context: snprintf in ui_vita_bubble.h, bb_go
+bubble.the_memory_card_is_too_full	The memory card is too full for an icon.
+# context: the title of the page in main_vita.c, bubble_lost_page
+bubble.this_game_was_not_found	This game was not found
+# context: vw_wrap in ui_vita_bubble.h, bb_screen
+bubble.vitadhoc_closes_for_a_moment	VitAdhoc closes for a moment and comes back.
+# context: what the icon itself shows when it cannot start VitAdhoc (two lines at most)
+bubble.vitadhoc_is_not_installed	VitAdhoc is not installed. Install it again, then tap this icon.
+# context: vw_wrap in ui_vita_bubble.h, bb_screen
+bubble.your_game_and_its_saves_stay	Removing the icon leaves the game and its saves alone.
 # context: cheats_vita.c, cheats_format_hint
 cheats.6_or_8_letters_game_genie	6 or 8 letters (Game Genie) or AAAA:VV (RAM). + between codes.
 # context: cheats_vita.c, cheats_format_hint
@@ -444,6 +550,8 @@ hint.to_leave_hold_start_select_or	To leave: hold Start + Select, or a finger on
 hint.tri_add_a_code_select_find	{tri} add a code   SELECT find   START search   {o} back
 # context: footer in ui_vita_ra.h, screen_ra
 hint.up_down_scroll_l_r_page	UP/DOWN scroll   L/R page   {o} back
+# context: footer in ui_vita_bubble.h, bb_screen
+hint.x_add_o_back	{x} add   {o} back
 # context: footer in ui_vita_lists.h, ls_screen
 hint.x_add_remove_sq_rename_tri	{x} add/remove   {sq} rename   {tri} delete   {o} back
 # context: footer in ui_vita_play.h, screen_mgift
@@ -494,6 +602,8 @@ hint.x_open_dpad_move_o_back	{x} open   DPAD move   {o} back
 hint.x_open_o_back_auto_fire	{x} open   {o} back      auto-fire for A and B
 # context: footer in ui_psp.c, screen_turbo
 hint.x_rebind_sq_none_tri_default	{x} rebind   {sq} none   {tri} default   {o} back      blank = disabled
+# context: footer in ui_vita_bubble.h, bb_screen
+hint.x_remove_o_back	{x} remove   {o} back
 # context: footer in ui_psp.c, screen_controls
 hint.x_reset_o_back_blank_disabled	{x} reset   {o} back      blank = disabled
 # context: footer in ui_psp.c, screen_settings_page
@@ -663,7 +773,7 @@ home.star	Star
 # context: ui_vita_home.h, hm_topbar
 home.starred	Starred
 # context: hm_button in ui_vita_home.h, hm_focus
-home.start_over	Start over
+home.start_over	Title screen
 # context: hm_hint_word in ui_vita_home.h, hm_home_hints
 home.step	Step
 # context: vs_text_c in ui_vita_home.h, home_empty
@@ -1002,6 +1112,8 @@ mgift.open_mystery_gift_in_the_game	Open MYSTERY GIFT in the game
 mgift.this_game_has_no_wireless	This game has no wireless
 # context: snprintf in mgift_vita.c, mgift_vita_start
 mgift.waiting_for_a_gift	Waiting for a gift
+# context: main_vita.c, bubble_back
+notice.it_was_not_finished_please_try	It was not finished. Please try again.
 # context: app_notice in main_vita.c, main
 notice.please_try_again_in_a_moment	Please try again in a moment.
 # context: app_notice in main_vita.c, main
@@ -1010,14 +1122,26 @@ notice.storage_is_still_busy	Storage is still busy
 notice.the_file_may_be_damaged_or	The file may be damaged or not a game for this console.
 # context: app_notice in main_vita.c, main
 notice.the_game_was_closed	The game was closed
+# context: main_vita.c, bubble_back
+notice.the_home_screen_is_full	The home screen is full. Delete some apps first.
+# context: main_vita.c, bubble_back
+notice.the_icon_could_not_be_added	The icon could not be added
+# context: main_vita.c, bubble_back
+notice.the_icon_could_not_be_removed	The icon could not be removed
+# context: main_vita.c, bubble_back; ui_vita_bubble.h, bb_go
+notice.the_installer_was_not_allowed	The installer was not allowed to start.
 # context: app_notice in main_vita.c, main
 notice.the_launch_file_could_not_be	The launch file could not be written.
 # context: app_notice in main_vita.c, main
 notice.the_launcher_s_path_was_used	The launcher's path was used exactly as written.
+# context: main_vita.c, bubble_back (%s: the step, for a report)
+notice.the_system_said_no	The system said no (%s, 0x%08X).
 # context: app_notice in main_vita.c, main
 notice.the_two_player_game_could_not	The two-player game could not start
 # context: app_notice in main_vita.c, main
 notice.this_game_could_not_be_started	This game could not be started
+# context: main_vita.c, bubble_back (the setting has its English name on every console)
+notice.turn_on_enable_unsafe_homebrew	Turn on Enable Unsafe Homebrew in HENkaku Settings.
 # context: app_notice in main_vita.c, snes_link_page
 notice.use_same_wi_fi_or_online	Use Same Wi-Fi or Online for two players.
 # context: Online: why a game in an archive was not found
@@ -1692,6 +1816,8 @@ settings.achievement_indicators	Achievement indicators
 settings.achievements	Achievements
 # context: ui_psp.c, ff_step_now
 settings.ambient_glow	Ambient glow
+# context: Settings > Display, CRT curve and bezels
+settings.bezel_fit	Fit picture to bezel
 # context: ui_psp.c, ff_step_now
 settings.button_mapping	Button mapping
 # context: ui_psp.c, ff_step_now
@@ -1712,6 +1838,8 @@ settings.cover_picture	Cover picture
 settings.covers	Covers
 # context: ui_psp.c, ff_step_now
 settings.cpu_speed	CPU speed
+# context: Settings > Display, CRT curve and bezels
+settings.crt_curve	CRT curve
 # context: ui_psp.c, ff_step_now
 settings.crt_mask	CRT mask
 # context: ui_psp.c, ff_step_now
@@ -1802,6 +1930,8 @@ settings.help.auto_on_where_the_game_has	Auto: on where the game has one. Next s
 settings.help.auto_suits_most_fewer_frames_react	Auto suits most. Fewer frames react faster, more are smoother.
 # context: ui_psp.c, set_help
 settings.help.auto_uses_the_vita_s_fourth	Auto: uses the Vita's fourth core if it works. Next game.
+# context: Settings > Display, CRT curve and bezels
+settings.help.bezel_fit	A bezel with a see-through window: the picture is sized to fit inside it.
 # context: ui_psp.c, set_help
 settings.help.bigger_text_in_the_menus_of	Bigger text in the menus of the app and the players.
 # context: ui_psp.c, set_help
@@ -1830,6 +1960,8 @@ settings.help.controller_a_zapper_game_is_played	Controller: a Zapper game is pl
 settings.help.copy_saves_and_states_from_the	Copy saves and states from the Vita sharing on your Room.
 # context: ui_psp.c, set_help
 settings.help.cross_is_a_and_confirms_in	Cross is A and confirms in menus. Circle is B.
+# context: Settings > Display, CRT curve and bezels
+settings.help.crt_curve	Bends the picture like a CRT tube, with rounded dark corners. 1 is slight, 10 is strong.
 # context: ui_psp.c, set_help
 settings.help.dark_lines_between_the_rows_like	Dark lines between the rows, like a TV. 1 is faint, 10 is strong.
 # context: ui_psp.c, set_help
@@ -1892,6 +2024,8 @@ settings.help.how_much_sunlight_the_cartridge_s	How much sunlight the cartridge'
 settings.help.how_strongly_a_turn_or_a	How strongly a turn or a tilt is felt.
 # context: ui_psp.c, set_help
 settings.help.how_this_game_links_link_cable	How this game links: Link Cable or Wireless Adapter.
+# context: ui_psp.c, set_help; X is the Cross button
+settings.help.import_save	X: take a save from import/ or another emulator
 # context: help line of CPU speed; %s is empty or settings.help.restart_the_app_to_apply
 settings.help.measured_mhz	Measured: %u MHz%s
 # context: help line of CPU speed
@@ -1925,7 +2059,7 @@ settings.help.pictures_a_game_prints_are_saved	Pictures a game prints are saved 
 # context: ui_psp.c, set_help
 settings.help.play_this_game_with_a_friend	Play this game with a friend: one hosts, the other joins. Both need the same game.
 # context: ui_psp.c, set_help
-settings.help.put_a_png_in_ux0_data	Put a PNG in ux0:data/GBAdhoc/overlays/ to frame the game.
+settings.help.put_a_png_in_ux0_data	Put bezel PNGs in ux0:data/GBAdhoc/overlays/, then pick one here.
 # context: ui_psp.c, set_help
 settings.help.redraws_curves_and_diagonals_smoothly_the	Redraws curves and diagonals smoothly. The heaviest.
 # context: ui_psp.c, set_help
@@ -2056,6 +2190,8 @@ settings.help.x_a_picture_of_your_own	{x}: a picture of your own as the cover of
 settings.help.x_a_plain_sav_beside_the_game	X: a plain .sav beside the game (mGBA, SameBoy...).
 # context: ui_psp.c, set_help
 settings.help.x_add_a_folder_ux0_roms	{x}: add a folder (ux0:ROMS/GBA), or pick one to remove it.
+# context: set_help in ui_psp.c
+settings.help.x_an_icon_for_the_game_picked	{x}: an icon for this game on the Vita's home screen.
 # context: ui_psp.c, set_help
 settings.help.x_check_now_off_no_check	{x}: check now. Off: no check unless you ask.
 # context: ui_psp.c, set_help
@@ -2063,15 +2199,19 @@ settings.help.x_check_now_once_a_day	{x}: check now. Once a day it asks GitHub i
 # context: ui_psp.c, set_help
 settings.help.x_type_a_folder_ux0_pictures	{x}: type a folder (ux0:pictures/VitAdhoc). Empty: screenshots/.
 # context: help line of Overlay when it is on; overlays/ is a folder name
-settings.help.your_picture_from_overlays_over_the	Your picture from overlays/ over the game (gba.png, gb.png, gbc.png or its name).
+settings.help.your_picture_from_overlays_over_the	A bezel from overlays/ over the game. Auto takes the PNG named after the game or console.
 # context: ui_psp.c, set_help
 settings.help.your_retroachievements_org_account	Your retroachievements.org account.
 # context: ui_psp.c, set_help
 settings.help.zapper_touch_the_screen_to_aim	Zapper: touch the screen to aim and fire. Next time the game starts.
 # context: ui_psp.c, ff_step_now
 settings.high_contrast	High contrast
+# context: set_rows in ui_psp.c
+settings.home_screen_icon	Home screen icon
 # context: ui_psp.c, ff_step_now
 settings.image_quality	Image quality
+# context: ui_psp.c, settings row
+settings.import_save	Import save from another emulator
 # context: ui_psp.c, ff_step_now
 settings.interface	INTERFACE
 # context: ui_psp.c, ff_step_now
@@ -2137,7 +2277,7 @@ settings.screen	Screen
 # context: ui_psp.c, ff_step_now
 settings.screen_fill	Screen fill
 # context: ui_psp.c, ff_step_now
-settings.screen_overlay	Screen overlay
+settings.screen_overlay	Bezel
 # context: ui_psp.c, ff_step_now
 settings.screen_size	Screen size
 # context: ui_psp.c, ff_step_now
@@ -2176,6 +2316,8 @@ settings.value.444_mhz_standard	444 MHz (standard)
 settings.value.500_mhz_fast	500 MHz (fast)
 # context: Game Boy core value: Gambatte, closer to a real Game Boy
 settings.value.accurate	Accurate
+# context: screen_settings in ui_psp.c, Home screen icon
+settings.value.added	Added
 # context: snprintf in ui_psp.c, screen_settings_page
 settings.value.all_games	all %s games
 # context: set_item in ui_psp.c, screen_settings_page
@@ -2258,6 +2400,8 @@ settings.value.min	%d min
 settings.value.most_played_first	most played first
 # context: set_item in ui_psp.c, screen_settings_page
 settings.value.no_game	no game
+# context: screen_settings in ui_psp.c, Home screen icon
+settings.value.none	None
 # context: snprintf in ui_psp.c, screen_settings_page
 settings.value.none_shade	none (shade)
 # context: set_item in ui_psp.c, screen_settings_page
@@ -2774,6 +2918,10 @@ toast.hardcore_mode_starting_from_the_save	Hardcore mode: starting from the save
 toast.hardcore_mode_states_cannot_be_loaded	Hardcore mode: states cannot be loaded
 # context: toast_now in main_vita.c, ws_layout_hint
 toast.horizontal_circle_a_cross_b	Horizontal: Circle = A, Cross = B
+# context: main_vita.c, bubble_back
+toast.is_off_the_home_screen	%s is off the home screen
+# context: main_vita.c, bubble_back
+toast.is_on_the_home_screen	%s is on the home screen
 # context: osd_toast in link_vita.c, adapter_service
 toast.joined	Joined %s
 # context: osd_toast in link_vita.c, adapter_service
@@ -2852,6 +3000,8 @@ toast.pause_is_off_during_a_link	Pause is off during a link session
 toast.player_2_plays_on_the_touch	Player 2 plays on the touch screen
 # context: osd_toast in ui_psp.c, ra_settings_account
 toast.press_the_same_button_again_to	Press the same button again to sign out of RetroAchievements
+# context: osd_toast in ui_psp.c, the Home page
+toast.press_up_again_to_start_at	Press Up again to start at the title and replace Continue
 # context: toast_now in main_vita.c, gbprint_done
 toast.print_could_not_be_saved	Print could not be saved
 # context: toast_now in main_vita.c, gbprint_done

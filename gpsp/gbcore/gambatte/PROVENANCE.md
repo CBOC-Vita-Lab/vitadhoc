@@ -30,3 +30,9 @@ named below. Nothing of upstream's libretro front end (`libretro/`), its shaders
    clock (`GbadhocRtc`), VRAM and the CPU registers.
 4. **No libretro.h.** `mem/cartridge_libretro.cpp` and `video_libretro.cpp` do not include libretro.h;
    `compat/gambatte_log.h` stands in for the log calls (it logs nothing).
+
+## Taken from upstream since the pin
+
+`2cce2be` (the 15-bit noise LFSR moved over fifteen or more periods, `sound/channel4.cpp`; test
+`gbcore/tests/lfsr_jump.cpp`) and `138657c` (a state holds channel 1's frequency as the sweep left it,
+`sound/channel1.cpp`).

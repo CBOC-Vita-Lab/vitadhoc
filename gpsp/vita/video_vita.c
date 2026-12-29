@@ -53,6 +53,7 @@
 #include "mmpx_vita.h"
 #include "stb_image_write.h"
 #include "stb_image.h"           /* psp/stb_impl.c: the overlay PNG */
+#include "pk_bezel.h"            /* the bezel: loading and its window */
 
 /* pspcompat.c: microseconds, wrapping (the PSP's sceKernelGetSystemTimeLow). */
 unsigned pspcompat_time_us(void);
@@ -357,30 +358,53 @@ typedef struct
    int sy0, sh;
 } vid_geo;
 
+/* The bezel (vid_set_overlay, below): its texture and the see-through window
+ * the picture fits into (Settings > Display > Fit picture to bezel). */
+static vb_tex *g_ovl_tex;
+static int     g_ovl_fit = 1;
+static vid_rect_t g_ovl_win;          /* w = 0: none */
+
+/* Where the picture may go: the bezel's window, else the whole screen. */
+static void dest_area(vid_rect_t *a)
+{
+   if (g_ovl_fit && g_ovl_tex && g_ovl_win.w > 0)
+      *a = g_ovl_win;
+   else
+   {
+      a->x = a->y = 0; a->w = VB_W; a->h = VB_H;
+   }
+}
+
 static void dest_geo(unsigned w, unsigned h, vid_geo *g)
 {
-   int k = 0;
+   int k = 0, scale = g_scale;
+   vid_rect_t area;
+   dest_area(&area);
+   /* (a window smaller than the source itself: "fit" is all that can do) */
+   if (scale != VID_SCALE_STRETCH && ((int)w > area.w || (int)h > area.h) &&
+       (area.w < VB_W || area.h < VB_H))
+      scale = VID_SCALE_FIT;
    g->sy0 = 0;
    g->sh  = (int)h;
    g->dw  = (int)w;
    g->dh  = (int)h;
-   switch (g_scale)
+   switch (scale)
    {
    case VID_SCALE_FIT:
       /* Fill the height, keep the aspect: 240x160 -> 816x544 (3.4x). */
-      g->dh = VB_H;
-      g->dw = (int)((unsigned)VB_H * w / (h ? h : 1));
-      if (g->dw > VB_W)
+      g->dh = area.h;
+      g->dw = (int)((unsigned)area.h * w / (h ? h : 1));
+      if (g->dw > area.w)
       {
          /* wider than the screen (the NES wide view, 424x224): the width
           * decides, one factor for both (never a squeezed picture) */
-         g->dw = VB_W;
-         g->dh = (int)((unsigned)VB_W * h / (w ? w : 1));
+         g->dw = area.w;
+         g->dh = (int)((unsigned)area.w * h / (w ? w : 1));
       }
       break;
    case VID_SCALE_STRETCH:
-      g->dw = VB_W;
-      g->dh = VB_H;
+      g->dw = area.w;
+      g->dh = area.h;
       break;
    case VID_SCALE_INT2: k = 4; break;
    case VID_SCALE_INT3: k = 3; break;
@@ -389,26 +413,26 @@ static void dest_geo(unsigned w, unsigned h, vid_geo *g)
    if (k)
    {
       /* A source too wide for the factor takes the largest that fits. */
-      while (k > 1 && (unsigned)k * w > VB_W)
+      while (k > 1 && (unsigned)k * w > (unsigned)area.w)
          k--;
-      if ((unsigned)k * h > VB_H)
+      if ((unsigned)k * h > (unsigned)area.h)
       {
-         if (g_scale == VID_SCALE_INT2)
+         if (scale == VID_SCALE_INT2)
          {
             /* Crop in the SOURCE: the middle VB_H / k rows, so every output
              * row is exactly k copies of a source row. */
-            g->sh  = VB_H / k;
+            g->sh  = area.h / k;
             g->sy0 = ((int)h - g->sh) / 2;
          }
          else
-            while (k > 1 && (unsigned)k * h > VB_H)
+            while (k > 1 && (unsigned)k * h > (unsigned)area.h)
                k--;
       }
       g->dw = k * (int)w;
       g->dh = k * g->sh;
    }
-   g->ox = (VB_W - g->dw) / 2;
-   g->oy = (VB_H - g->dh) / 2;
+   g->ox = area.x + (area.w - g->dw) / 2;
+   g->oy = area.y + (area.h - g->dh) / 2;
 }
 
 /* The wide picture (gpsp/wide.h) has `margin` more columns on each side of
@@ -418,13 +442,15 @@ static void dest_geo(unsigned w, unsigned h, vid_geo *g)
 int vid_margin_fit(unsigned w, unsigned h, int margin)
 {
    vid_geo g;
+   vid_rect_t area;
    int fit;
    if (!w || !h || margin <= 0)
       return 0;
    dest_geo(w, h, &g);
-   if (g.dw <= 0 || g.ox <= 0)
+   dest_area(&area);
+   if (g.dw <= 0 || g.ox <= area.x)
       return 0;
-   fit = (int)((long)g.ox * (long)w / g.dw);
+   fit = (int)((long)(g.ox - area.x) * (long)w / g.dw);
    return fit > margin ? margin : fit;
 }
 
@@ -450,9 +476,83 @@ void vid_picture_rows(unsigned w, unsigned h, int *first, int *count)
       *count = g.sh;
 }
 
+/* ---- CRT CURVE (Settings > Display > CRT curve, 0 off, 1..10) -----------
+ * playerkit/src/pk_curve.h: the finished picture is drawn as a bent strip of
+ * triangles with rounded corners and a dark rim -- no render target and no
+ * new shader.  Everything laid on the picture (the LCD grid and scanlines,
+ * the CRT mask) goes through the same bend. */
+static int       g_curve;
+static pkc_frame g_cf;               /* the picture being drawn            */
+static pkc_part  g_kept[8];          /* its parts: up to four, LCD, mask   */
+
+void vid_set_curve(int strength)
+{
+   VID_ENTER();
+   g_curve = strength < 0 ? 0 : strength > 10 ? 10 : strength;
+}
+int vid_overlay_curve(void) { return g_curve; }
+
+static void curve_frame(int x, int y, int w, int h)
+{
+   g_cf.x = (float)x; g_cf.y = (float)y; g_cf.w = (float)w; g_cf.h = (float)h;
+   g_cf.level = g_curve;
+}
+
+/* vb_tquads / vb_tquads_mul, bent when the curve is on.  The multiply draw
+ * (the CRT mask) keeps its columns straight and 1:1: only its outline bends. */
+static void pic_quads(vb_tex *t, const vb_tquad *q, int n, uint32_t tint,
+                      int filter, int mul)
+{
+   int i;
+   if (!g_curve)
+   {
+      if (mul)
+         vb_tquads_mul(t, q, n, filter);
+      else
+         vb_tquads(t, q, n, tint, filter);
+      return;
+   }
+   for (i = 0; i < n; i++)
+   {
+      const pkc_part *p = pkc_kept(g_kept, 8, &g_cf, q[i].x0, q[i].y0,
+                                   q[i].x1, q[i].y1, q[i].u0, q[i].v0,
+                                   q[i].u1, q[i].v1, mul);
+      vb_tmesh(t, p->v, p->n, tint, filter, mul);
+   }
+}
+
+/* The dark rim and corners, over everything drawn on the picture. */
+static void curve_shade(void)
+{
+   static pkc_cvert v[PKC_SHADE_MAX];
+   if (g_curve)
+      vb_cmesh(v, pkc_shade(&g_cf, v), 0);
+}
+
+/* A touch of the screen back onto the flat picture (the Zapper aims through
+ * the curve): off the bent picture it lands far off the screen. */
+void vid_picture_unwarp(unsigned w, unsigned h, int *x, int *y)
+{
+   vid_geo g;
+   float fx, fy;
+   if (!g_curve || !w || !h)
+      return;
+   dest_geo(w, h, &g);
+   curve_frame(g.ox, g.oy, g.dw, g.dh);
+   fx = (float)*x + 0.5f;
+   fy = (float)*y + 0.5f;
+   if (pkc_unmap(&g_cf, &fx, &fy))
+   {
+      *x = (int)floorf(fx);
+      *y = (int)floorf(fy);
+   }
+   else
+      *x = *y = -10000;
+}
+
 static int geo_covers(const vid_geo *g)
 {
-   return g->ox <= 0 && g->oy <= 0 && g->ox + g->dw >= VB_W &&
+   return !g_curve && g->ox <= 0 && g->oy <= 0 && g->ox + g->dw >= VB_W &&
           g->oy + g->dh >= VB_H;
 }
 
@@ -1266,7 +1366,9 @@ static int geo_integer(unsigned w, const vid_geo *g)
 static int picture_mode(unsigned w, const vid_geo *g, int *kx, int *ky)
 {
    int x, y;
-   if (geo_integer(w, g) || g_filter == VID_FILTER_NEAREST)
+   /* (bent, an exact multiple is no longer exact: the sharp path keeps the
+    * pixels square-edged without shimmer, unless Nearest was asked for) */
+   if (g_filter == VID_FILTER_NEAREST || (geo_integer(w, g) && !g_curve))
       return PIC_NEAREST;
    if (g_filter == VID_FILTER_BILINEAR)
       return PIC_LINEAR;
@@ -1452,7 +1554,7 @@ static void crt_overlay_draw(unsigned w, const vid_geo *g)
    q.x0 = (float)g->ox; q.y0 = (float)g->oy;
    q.x1 = (float)(g->ox + g->dw); q.y1 = (float)(g->oy + g->dh);
    q.u0 = 0; q.v0 = 0; q.u1 = (float)g->dw; q.v1 = 1;
-   vb_tquads_mul(t, &q, 1, VB_NEAREST);
+   pic_quads(t, &q, 1, 0xFFFFFFFFu, VB_NEAREST, 1);
 }
 
 /* The grid / scanlines over the picture just drawn at `g`, then the CRT mask. */
@@ -1466,9 +1568,11 @@ static void lcd_overlay_draw(unsigned w, const vid_geo *g)
       q.x1 = (float)(g->ox + g->dw); q.y1 = (float)(g->oy + g->dh);
       q.u0 = 0; q.v0 = 0; q.u1 = (float)g->dw; q.v1 = (float)g->dh;
       /* Black, the texture's byte as alpha. */
-      vb_tquads(lcd, &q, 1, VB_RGBA(0, 0, 0, 255), VB_NEAREST);
+      pic_quads(lcd, &q, 1, VB_RGBA(0, 0, 0, 255),
+                g_curve ? VB_LINEAR : VB_NEAREST, 0);
    }
    crt_overlay_draw(w, g);
+   curve_shade();
 }
 
 /* ---- GPU timing (vita.ini gpu_time = 1) ---------------------------------
@@ -1521,6 +1625,7 @@ static void picture_draw(vb_tex *t, unsigned w, const vid_geo *g)
       backdrop_draw(0);
       return;
    }
+   curve_frame(g->ox, g->oy, g->dw, g->dh);
    mode = picture_mode(w, g, &kx, &ky);
    if (mode == PIC_SHARP)
    {
@@ -1568,7 +1673,7 @@ static void picture_draw(vb_tex *t, unsigned w, const vid_geo *g)
       q.x0 = (float)g->ox; q.y0 = (float)g->oy;
       q.x1 = (float)(g->ox + g->dw); q.y1 = (float)(g->oy + g->dh);
       q.u0 = 0; q.v0 = 0; q.u1 = (float)iw; q.v1 = (float)ih;
-      vb_tquads(g_sharp_rt, &q, 1, 0xFFFFFFFFu, VB_LINEAR);
+      pic_quads(g_sharp_rt, &q, 1, 0xFFFFFFFFu, VB_LINEAR, 0);
    }
    else
    {
@@ -1577,8 +1682,8 @@ static void picture_draw(vb_tex *t, unsigned w, const vid_geo *g)
       q.x1 = (float)(g->ox + g->dw); q.y1 = (float)(g->oy + g->dh);
       q.u0 = 0; q.v0 = (float)g->sy0;
       q.u1 = (float)w; q.v1 = (float)(g->sy0 + g->sh);
-      vb_tquads(t, &q, 1, 0xFFFFFFFFu,
-                mode == PIC_LINEAR ? VB_LINEAR : VB_NEAREST);
+      pic_quads(t, &q, 1, 0xFFFFFFFFu,
+                mode == PIC_LINEAR ? VB_LINEAR : VB_NEAREST, 0);
    }
    lcd_overlay_draw(w, g);
 }
@@ -2223,7 +2328,8 @@ static void up_quad(int slot, vb_tex *t, int f, float x0, float y0, float x1,
          }
          n++;
       }
-   vb_tquads(t, q, n, 0xFFFFFFFFu, exact ? VB_NEAREST : VB_LINEAR);
+   pic_quads(t, q, n, 0xFFFFFFFFu, exact && !g_curve ? VB_NEAREST : VB_LINEAR,
+             0);
 }
 
 const char *vid_smooth_note(void)
@@ -2240,63 +2346,132 @@ void vid_upscale_stats(upscale_stats_t *out)
 }
 
 
-/* ---- the player's overlay (vid_set_overlay) ------------------------------- */
-static vb_tex *g_ovl_tex;
-static int     g_ovl_w, g_ovl_h;
-static char    g_ovl_path[512];
+/* ---- the bezel (vid_set_overlay) ------------------------------------------
+ * A PNG over the whole screen (pk_bezel.h: any size, made 960 x 544).  It is
+ * read and decoded on a thread of its own; only the upload is done here.  The
+ * picture already up stays until the next one is ready. */
+static char    g_ovl_path[PKB_PATH];       /* wanted ("" none)             */
+static char    g_ovl_shown[PKB_PATH];      /* in the texture               */
+static pkb_job g_ovl_job;
+static int     g_ovl_failed;               /* the wanted one was refused   */
 
-int vid_set_overlay(const char *png_path)
+static void overlay_drop(void)
 {
-   unsigned char *file = NULL, *px;
-   long n = 0;
-   int w = 0, h = 0, ch = 0;
-   FILE *f;
-
-   VID_ENTER();
-   if (png_path && png_path[0] && g_ovl_tex && !strcmp(png_path, g_ovl_path))
-      return 0;                              /* the one already up */
    if (g_ovl_tex)
       vb_tex_destroy(g_ovl_tex);
    g_ovl_tex = NULL;
-   g_ovl_path[0] = '\0';
-   if (!png_path || !png_path[0])
+   g_ovl_shown[0] = '\0';
+   memset(&g_ovl_win, 0, sizeof(g_ovl_win));
+}
+
+/* Takes a finished load; starts the next when the wish has changed. */
+static void overlay_poll(int wait)
+{
+   for (;;)
+   {
+      if (pkb_poll(&g_ovl_job, wait))
+      {
+         pkb_img *b = &g_ovl_job.img;
+         if (strcmp(g_ovl_job.path, g_ovl_path))
+         {
+            pkb_free(b);                   /* another one is wanted by now */
+            continue;
+         }
+         overlay_drop();
+         g_ovl_failed = 1;
+         if (g_ovl_job.rc == PKB_OK)
+            g_ovl_tex = vb_tex_create(PKB_W, PKB_H, VB_FMT_RGBA8, 0);
+         if (g_ovl_tex)
+         {
+            vb_tex_update(g_ovl_tex, 0, 0, PKB_W, PKB_H, b->px,
+                          (size_t)PKB_W * 4);
+            g_ovl_win.x = b->wx; g_ovl_win.y = b->wy;
+            g_ovl_win.w = b->ww; g_ovl_win.h = b->wh;
+            g_ovl_failed = 0;
+            fe_evt("overlay path=%s w=%d h=%d window=%d,%d,%d,%d",
+                   g_ovl_path, b->src_w, b->src_h, b->wx, b->wy, b->ww, b->wh);
+         }
+         else
+            fe_evt("overlay refused path=%s w=%d h=%d rc=%d", g_ovl_path,
+                   b->src_w, b->src_h, g_ovl_job.rc);
+         snprintf(g_ovl_shown, sizeof(g_ovl_shown), "%s", g_ovl_path);
+         pkb_free(b);
+      }
+      if (g_ovl_job.busy || !g_ovl_path[0] || !strcmp(g_ovl_path, g_ovl_shown))
+         return;
+      pkb_start(&g_ovl_job, g_ovl_path);
+      if (!wait)
+         return;
+   }
+}
+
+void vid_set_overlay_async(const char *png_path)
+{
+   VID_ENTER();
+   snprintf(g_ovl_path, sizeof(g_ovl_path), "%s", png_path ? png_path : "");
+   if (!g_ovl_path[0])
+   {
+      overlay_drop();
+      g_ovl_failed = 0;
+      return;
+   }
+   overlay_poll(0);
+}
+
+int vid_set_overlay(const char *png_path)
+{
+   VID_ENTER();
+   if (png_path && png_path[0] && strcmp(png_path, g_ovl_shown))
+      g_ovl_failed = 0;
+   else if (png_path && g_ovl_failed)
+      g_ovl_shown[0] = '\0';          /* refused before: the file may be new */
+   vid_set_overlay_async(png_path);
+   overlay_poll(1);
+   return png_path && png_path[0] && g_ovl_failed ? -1 : 0;
+}
+
+void vid_set_overlay_fit(int on)
+{
+   VID_ENTER();
+   g_ovl_fit = on ? 1 : 0;
+}
+
+int vid_overlay_window(vid_rect_t *out)
+{
+   if (out)
+      *out = g_ovl_win;
+   return g_ovl_tex && g_ovl_win.w > 0;
+}
+
+/* The menu's preview, in the UI's 480 x 272: the screen in small -- where the
+ * picture would go, and the bezel over it.  0 = nothing drawn (none, or still
+ * loading). */
+int vid_overlay_preview(int x, int y, int w, int h)
+{
+   vid_geo g;
+   vb_tquad q;
+   float sx0, sy0, kx, ky;
+   VID_ENTER();
+   overlay_poll(0);
+   if (w <= 0 || h <= 0)
       return 0;
-   f = fopen(png_path, "rb");
-   if (!f)
-      return -1;
-   if (fseek(f, 0, SEEK_END) == 0 && (n = ftell(f)) > 0 && n < (8L << 20) &&
-       fseek(f, 0, SEEK_SET) == 0 && (file = (unsigned char *)malloc((size_t)n)) &&
-       fread(file, 1, (size_t)n, f) != (size_t)n)
-   {
-      free(file);
-      file = NULL;
-   }
-   fclose(f);
-   if (!file)
-      return -1;
-   /* the size first: a small file may claim a huge picture */
-   px = stbi_info_from_memory(file, (int)n, &w, &h, &ch) &&
-        w > 0 && h > 0 && w <= 1024 && h <= 1024
-        ? stbi_load_from_memory(file, (int)n, &w, &h, &ch, 4) : NULL;
-   free(file);
-   if (!px || w <= 0 || h <= 0 || w > 1024 || h > 1024)
-   {
-      fe_evt("overlay refused path=%s w=%d h=%d", png_path, w, h);
-      if (px)
-         stbi_image_free(px);
-      return -1;
-   }
-   g_ovl_tex = vb_tex_create(w, h, VB_FMT_RGBA8, 0);
-   if (g_ovl_tex)
-      vb_tex_update(g_ovl_tex, 0, 0, w, h, px, (size_t)w * 4);
-   stbi_image_free(px);
-   if (!g_ovl_tex)
-      return -1;
-   g_ovl_w = w;
-   g_ovl_h = h;
-   snprintf(g_ovl_path, sizeof(g_ovl_path), "%s", png_path);
-   fe_evt("overlay path=%s w=%d h=%d", png_path, w, h);
-   return 0;
+   vid_overlay_begin(0);
+   sx0 = (float)(x * VV_S); sy0 = (float)(y * VV_S);
+   kx = (float)(w * VV_S) / VB_W; ky = (float)(h * VV_S) / VB_H;
+   vb_quad(sx0 - 2, sy0 - 2, sx0 + w * VV_S + 2, sy0 + h * VV_S + 2,
+           0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu);
+   vb_quad(sx0, sy0, sx0 + w * VV_S, sy0 + h * VV_S, 0xFF000000u,
+           0xFF000000u, 0xFF000000u, 0xFF000000u);
+   dest_geo(240, 160, &g);
+   vb_quad(sx0 + g.ox * kx, sy0 + g.oy * ky, sx0 + (g.ox + g.dw) * kx,
+           sy0 + (g.oy + g.dh) * ky, 0xFF805838u, 0xFF805838u, 0xFF402C1Cu,
+           0xFF402C1Cu);
+   if (!g_ovl_tex || strcmp(g_ovl_path, g_ovl_shown))
+      return 0;
+   q.x0 = sx0; q.y0 = sy0; q.x1 = sx0 + w * VV_S; q.y1 = sy0 + h * VV_S;
+   q.u0 = 0; q.v0 = 0; q.u1 = PKB_W; q.v1 = PKB_H;
+   vb_tquads(g_ovl_tex, &q, 1, 0xFFFFFFFFu, VB_LINEAR);
+   return 1;
 }
 
 static void overlay_draw(void)
@@ -2305,9 +2480,8 @@ static void overlay_draw(void)
    if (!g_ovl_tex)
       return;
    q.x0 = 0; q.y0 = 0; q.x1 = (float)VB_W; q.y1 = (float)VB_H;
-   q.u0 = 0; q.v0 = 0; q.u1 = (float)g_ovl_w; q.v1 = (float)g_ovl_h;
-   vb_tquads(g_ovl_tex, &q, 1, 0xFFFFFFFFu,
-             g_ovl_w == VB_W && g_ovl_h == VB_H ? VB_NEAREST : VB_LINEAR);
+   q.u0 = 0; q.v0 = 0; q.u1 = PKB_W; q.v1 = PKB_H;
+   vb_tquads(g_ovl_tex, &q, 1, 0xFFFFFFFFu, VB_NEAREST);
 }
 
 void vid_draw_frame(const uint16_t *pix, unsigned w, unsigned h,
@@ -2323,6 +2497,7 @@ void vid_draw_frame(const uint16_t *pix, unsigned w, unsigned h,
       vid_init();
    if (!pix || !w || !h)
       return;
+   overlay_poll(0);
    dest_geo(w, h, &g);
 
    t0 = pspcompat_time_us();
@@ -2334,6 +2509,7 @@ void vid_draw_frame(const uint16_t *pix, unsigned w, unsigned h,
       t1 = pspcompat_time_us();
       g_filled = 1;
       backdrop_draw(geo_covers(&g));
+      curve_frame(g.ox, g.oy, g.dw, g.dh);
       up_quad(0, tu, f, (float)g.ox, (float)g.oy, (float)(g.ox + g.dw),
               (float)(g.oy + g.dh), 0, (float)g.sy0, (float)w,
               (float)(g.sy0 + g.sh));
@@ -2399,9 +2575,10 @@ void vid_image_screen(const uint16_t *pix, int texw, int texh,
       q.x1 = (float)(g.ox + g.dw); q.y1 = (float)(g.oy + g.dh);
       q.u0 = 0; q.v0 = (float)g.sy0;
       q.u1 = (float)srcw; q.v1 = (float)(g.sy0 + g.sh);
-      vb_tquads(t, &q, 1, VB_RGBA(255, 255, 255, alpha),
+      curve_frame(g.ox, g.oy, g.dw, g.dh);
+      pic_quads(t, &q, 1, VB_RGBA(255, 255, 255, alpha),
                 picture_mode((unsigned)srcw, &g, &kx, &ky) == PIC_NEAREST
-                   ? VB_NEAREST : VB_LINEAR);
+                   ? VB_NEAREST : VB_LINEAR, 0);
       return;
    }
    picture_draw(t, (unsigned)srcw, &g);
@@ -2438,8 +2615,10 @@ void vid_image_screen_soft(const uint16_t *pix, int texw, int srcw, int srch,
    q.x1 = (float)(g.ox + g.dw); q.y1 = (float)(g.oy + g.dh);
    q.u0 = 0; q.v0 = (float)g.sy0;
    q.u1 = (float)srcw; q.v1 = (float)(g.sy0 + g.sh);
-   vb_tquads(t, &q, 1, VB_RGBA(255, 255, 255, alpha > 255 ? 255 : alpha),
-             VB_LINEAR);
+   curve_frame(g.ox, g.oy, g.dw, g.dh);
+   pic_quads(t, &q, 1, VB_RGBA(255, 255, 255, alpha > 255 ? 255 : alpha),
+             VB_LINEAR, 0);
+   curve_shade();
 }
 
 /* ---- two pictures -------------------------------------------------------- */
@@ -2533,6 +2712,8 @@ void vid_draw_frame_pair(const uint16_t *left, const uint16_t *right,
    g_filled = 1;
    backdrop_draw(0);
    for (i = 0; i < 2; i++)
+   {
+      curve_frame(r[i].x, r[i].y, r[i].w, r[i].h);
       if (t[i] && up[i])
          up_quad(i, t[i], up[i], (float)r[i].x, (float)r[i].y,
                  (float)(r[i].x + r[i].w), (float)(r[i].y + r[i].h),
@@ -2543,8 +2724,12 @@ void vid_draw_frame_pair(const uint16_t *left, const uint16_t *right,
          q.x0 = (float)r[i].x; q.y0 = (float)r[i].y;
          q.x1 = (float)(r[i].x + r[i].w); q.y1 = (float)(r[i].y + r[i].h);
          q.u0 = 0; q.v0 = 0; q.u1 = (float)w; q.v1 = (float)h;
-         vb_tquads(t[i], &q, 1, 0xFFFFFFFFu, VB_NEAREST);
+         pic_quads(t[i], &q, 1, 0xFFFFFFFFu,
+                   g_curve ? VB_LINEAR : VB_NEAREST, 0);
       }
+      if (t[i])
+         curve_shade();
+   }
    t2 = pspcompat_time_us();
    prof_add(t1 - t0, t2 - t1);
    if (src[0])
@@ -2723,6 +2908,10 @@ void vid_term(void)
    vb_tex_destroy(g_crt_tex);   g_crt_tex = NULL;
    g_crt_fail = 0;
    g_crt_built = -1;
+   g_ovl_path[0] = '\0';
+   if (pkb_poll(&g_ovl_job, 1))
+      pkb_free(&g_ovl_job.img);
+   overlay_drop();
    vb_tex_destroy(g_sharp_rt);  g_sharp_rt = NULL;
    g_sharp_tried = 0;
    g_amb_src = AMB_SRC_NONE;

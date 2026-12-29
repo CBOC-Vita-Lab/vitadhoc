@@ -1,5 +1,6 @@
 /* playerkit's vita2d binding. Copyright CBOC-Vita. MIT licence (see playerkit/LICENSE). */
 #include "pk_gfx_vita.h"
+#include "pk_curve_vita.h"
 
 #include <math.h>
 #include <string.h>
@@ -178,6 +179,15 @@ void VitaGfx::tex_draw_mul(Texture *t, float sx, float sy, float sw, float sh, f
 	vita2d_texture_set_filters(t->tex, SCE_GXM_TEXTURE_FILTER_POINT, SCE_GXM_TEXTURE_FILTER_POINT);
 	if (!vita2d_set_blend_mode_mul(1)) return;      /* no multiply programs: no mask */
 	vita2d_draw_texture_tint_part_scale(t->tex, dx, dy, sx, sy, sw, sh, dw / sw, dh / sh, 0xFFFFFFFFu);
+	vita2d_set_blend_mode_mul(0);
+}
+
+void VitaGfx::tex_mesh_mul(Texture *t, const pkc_vert *v, int n)
+{
+	if (!t) return;
+	vita2d_texture_set_filters(t->tex, SCE_GXM_TEXTURE_FILTER_POINT, SCE_GXM_TEXTURE_FILTER_POINT);
+	if (!vita2d_set_blend_mode_mul(1)) return;
+	pkcv_strip(t->tex, v, n, 0xFFFFFFFFu);
 	vita2d_set_blend_mode_mul(0);
 }
 

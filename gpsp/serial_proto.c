@@ -34,15 +34,19 @@
 #endif
 
 #define MAX_QPACK             128    // 1 packet per frame (~2 second buffer, maybe too big)
-#define MAX_FPACK             512    // ~2 words per frame (can accumulate up to 256 words per frame)
+#define MAX_FPACK            1024    // ~2 words per frame (a packet is up to 260 words: room for three)
 
 
 void netpacket_send(uint16_t client_id, const void *buf, size_t len);
 
+/* The peers are kept in arrays of 4 (the cable has 4 ends): a frontend
+ * client id past that has no slot. */
+#define PEER_OK(id)   ((id) <= 3)
+
 static void pack16(u32 *buf, const u16 *data, size_t wcnt) {
   u32 i;
   for (i = 0; i < (wcnt+1)/2; i++)
-    buf[i] = netorder32((data[i*2] << 16) | (data[i*2+1]));
+    buf[i] = netorder32(((u32)data[i*2] << 16) | (data[i*2+1]));
 }
 static void unpack16(u16 *buf, const u32 *data, size_t wcnt) {
   u32 i;
@@ -81,7 +85,7 @@ static union {
       u8 pstate;                 // Parsing state (packet parsing FSM)
       u16 data[MAX_FPACK];
       u16 count;                 // Number of queued bytes (full packets
-      u8 recvd;                  // Whether we are sending any data
+      u16 recvd;                 // Word of the packet being handed out (up to 259), 0 = none
       u8 timeout;                // Number of frames since last heard from.
     } peer[4];                   // One of them not used really
 
@@ -253,6 +257,8 @@ void serialpoke_frame_update(void) {
 
 bool serialpoke_update(unsigned cycles) {
   u32 i;
+  if (!PEER_OK(netplay_client_id))
+    return false;
   serstate.poke.frcnt += cycles;
 
   // During handshake we tipically receive one serial transaction per frame.
@@ -380,6 +386,8 @@ bool serialpoke_update(unsigned cycles) {
 void serialpoke_net_receive(const void* buf, size_t len, uint16_t client_id) {
   // MPK1 header, sanity checking.
   const u32 *pkt = (u32*)buf;
+  if (!PEER_OK(client_id))
+    return;
   if (len == 24 && netorder32(pkt[0]) == NET_SERPOKE_HEADER) {
     const unsigned count = serstate.poke.peer[client_id].count;
     const u32 flags = netorder32(pkt[1]);
@@ -424,24 +432,16 @@ void serialpoke_net_receive(const void* buf, size_t len, uint16_t client_id) {
 #define PACK_TAIL_SZ   (serial_mode == SERIAL_MODE_SERIAL_AW1 ? 1 : 2)
 
 static void serialaw_senddata(u16 cmd, u8 state, const u16 *packet, size_t wcnt) {
-  u32 flags = (cmd << 16) | (state << 8) | wcnt;
-#ifdef LINKBENCH
-  /* tools/linkbench only: report the frame size the fixed buffer below and
-   * the 8-bit count field must hold (docs/GBA-LINK-FEASIBILITY.md). */
-  if (wcnt > 255)
-    fprintf(stderr, "LB serialaw_senddata wcnt=%u state=%u cmd=%04x\n",
-            (unsigned)wcnt, (unsigned)state, (unsigned)cmd);
-#endif
-#ifdef LINKBENCH_AWFIX
-  /* bench-only candidate fix: a PACKETXG frame is up to 255 + 1 + 2 = 258
-   * words; the stock 128-word buffer overflows and the count wraps. */
-  u32 pkt[2 + 130] = {
-#else
-  u32 pkt[2 + 128] = {
-#endif
-    netorder32(NET_SERADWR_HEADER),  // Header magic
-    netorder32(flags),               // Current device state
-  };
+  /* A packet of the game is up to 255 + 1 + 2 = 258 words and the count field
+   * holds 8 bits: 255 there means "see the length". (An older version drops
+   * such a packet, as it always did.) */
+  u32 flags;
+  u32 pkt[2 + 130];
+  if (wcnt > 258)
+    wcnt = 258;
+  flags = ((u32)cmd << 16) | ((u32)state << 8) | (u32)(wcnt > 255 ? 255 : wcnt);
+  pkt[0] = netorder32(NET_SERADWR_HEADER);  // Header magic
+  pkt[1] = netorder32(flags);               // Current device state
   pack16(&pkt[2], packet, wcnt);
 
   netpacket_send(RETRO_NETPACKET_BROADCAST, pkt, 8 + wcnt * 2);
@@ -530,9 +530,13 @@ void serialaw_master_send(void) {
     if (mvalue >= 0x8000 && mvalue <= 0x9F00) {
       for (i = 1; i <= 3; i++)
         write_ioreg(REG_SIOMULTI0 + i, process_awpeer_val(i) ?: (mvalue & 0xFC00));
-      if (mvalue & 0x3FF)
+      if (mvalue & 0x3FF) {
+        if (serstate.aw.peer[0].count >= 255) {
+          serialaw_senddata(serstate.aw.lastcmd, STATE_INTERSYNC, serstate.aw.peer[0].data, 255);
+          serstate.aw.peer[0].count = 0;
+        }
         serstate.aw.peer[0].data[serstate.aw.peer[0].count++] = mvalue;
-      else {
+      } else {
         serialaw_senddata(serstate.aw.lastcmd, STATE_INTERSYNC, serstate.aw.peer[0].data, serstate.aw.peer[0].count);
         serstate.aw.peer[0].count = 0;
       }
@@ -590,6 +594,8 @@ void serialaw_master_send(void) {
 
 bool serialaw_update(unsigned cycles) {
   u32 i;
+  if (!PEER_OK(netplay_client_id))
+    return false;
   serstate.aw.frcnt += cycles;
 
   // During sync it's one per frame, otherwise ~2 per frame.
@@ -629,9 +635,14 @@ bool serialaw_update(unsigned cycles) {
         for (i = 0; i <= 3; i++)
           if (i != netplay_client_id)
             write_ioreg(REG_SIOMULTI0 + i, process_awpeer_val(i) ?: (mdata & 0xFC00));
-        if (mdata & 0x3FF)
+        if (mdata & 0x3FF) {
+          if (serstate.aw.peer[netplay_client_id].count >= 255) {
+            serialaw_senddata(serstate.aw.lastcmd, STATE_INTERSYNC,
+                              serstate.aw.peer[netplay_client_id].data, 255);
+            serstate.aw.peer[netplay_client_id].count = 0;
+          }
           serstate.aw.peer[netplay_client_id].data[serstate.aw.peer[netplay_client_id].count++] = mdata;
-        else {
+        } else {
           serialaw_senddata(serstate.aw.lastcmd, STATE_INTERSYNC,
                             serstate.aw.peer[netplay_client_id].data, serstate.aw.peer[netplay_client_id].count);
           serstate.aw.peer[netplay_client_id].count = 0;
@@ -700,17 +711,15 @@ bool serialaw_update(unsigned cycles) {
 void serialaw_net_receive(const void* buf, size_t len, uint16_t client_id) {
   // MAW1 header, sanity checking.
   const u32 *pkt = (u32*)buf;
+  if (!PEER_OK(client_id))
+    return;
   if (len >= 8 && netorder32(pkt[0]) == NET_SERADWR_HEADER) {
     const u32 flags = netorder32(pkt[1]);
     const u16 cmd = flags >> 16;
     const u16 ste = (flags >> 8) & 0xff;    // Peer state.
-#ifdef LINKBENCH_AWFIX
-    /* the 8-bit field wraps above 255; the datagram length is authoritative */
-    const u16 cnt = (len >= 8 && (((len - 8) / 2) & 0xff) == (flags & 0xff))
-                    ? (u16)((len - 8) / 2) : (u16)(flags & 0x00ff);
-#else
-    const u16 cnt = flags & 0x00ff;         // Number of words to follow.
-#endif
+    u16 cnt = flags & 0x00ff;               // Number of words to follow.
+    if (cnt == 255 && len > 8 + 255 * 2 && len <= 8 + 258 * 2)
+      cnt = (len - 8) / 2;
 
     serstate.aw.peer[client_id].timeout = 0;
     serstate.aw.peer[client_id].state = ste;

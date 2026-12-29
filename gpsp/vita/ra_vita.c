@@ -4,6 +4,7 @@
 #include "i18n.h"
 #include "ra_vita.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -158,6 +159,8 @@ static uint32_t RC_CCONV read_memory(uint32_t addr, uint8_t *buf, uint32_t n,
 
 /* ---- the account file ------------------------------------------------------- */
 
+static int g_account_unread;
+
 static void account_load(void)
 {
    FILE *f;
@@ -167,12 +170,15 @@ static void account_load(void)
       char old[sizeof(R.path) + 8];
       snprintf(old, sizeof(old), "%s.old", R.path);
       f = fopen(R.path, "r");
-      if (!f)
-         rename(old, R.path);
-      else
+      if (f)
          fclose(f);
+      else if (errno == ENOENT)   /* (rename deletes what it lands on) */
+         rename(old, R.path);
    }
    f = fopen(R.path, "r");
+   /* only ENOENT means no account: one that would not open is not written
+    * over (it would sign the player out) */
+   g_account_unread = !f && errno != ENOENT;
    R.user[0] = R.token[0] = '\0';
    R.hardcore = 0;
    R.indic = 1;
@@ -202,6 +208,8 @@ static int account_save(void)
 {
    char tmp[sizeof(R.path) + 8];
    FILE *f;
+   if (g_account_unread && !R.token[0])   /* (a fresh sign-in may replace it) */
+      return -1;
    snprintf(tmp, sizeof(tmp), "%s.tmp", R.path);
    f = fopen(tmp, "w");
    if (!f)

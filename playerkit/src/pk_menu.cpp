@@ -146,6 +146,8 @@ void Menu::add_host_row(int page, int id, const std::string &label, const std::s
 	if (open_) build_rows();
 }
 
+float Menu::cursor_row_top() const { return VY + (float) cursor_ * PITCH - scroll_; }
+
 void Menu::refresh()
 {
 	if (!open_) return;
@@ -359,6 +361,7 @@ static const char *help_for(int id)
 	case ROW_PIC_GRID: return tr("menu.a_faint_pixel_grid_like_a");
 	case ROW_PIC_GLOW: return tr("menu.a_soft_glow_beside_the_picture");
 	case ROW_PIC_CRT: return tr("menu.coloured_stripes_like_a_crt_tube");
+	case ROW_PIC_CURVE: return tr("menu.bends_the_picture_like_a_crt_tube");
 	case ROW_PIC_SCREEN: return tr("menu.which_vita_screen_this_is_oled");
 	case ROW_UI_TEXT: return tr("menu.bigger_text_in_the_menus_of");
 	case ROW_UI_CONTRAST: return tr("menu.brighter_text_and_clearer_edges_in");
@@ -507,6 +510,7 @@ void Menu::build_rows()
 		b.slider(ROW_PIC_SCANLINES, tr("menu.scanlines"), CAP_SCANLINES, vals_[ROW_PIC_SCANLINES]);
 		b.slider(ROW_PIC_GRID, tr("menu.lcd_grid"), CAP_LCD_GRID, vals_[ROW_PIC_GRID]);
 		b.slider(ROW_PIC_CRT, tr("menu.crt_mask"), CAP_CRT, vals_[ROW_PIC_CRT]);
+		b.slider(ROW_PIC_CURVE, tr("menu.crt_curve"), CAP_CURVE, vals_[ROW_PIC_CURVE]);
 		b.slider(ROW_PIC_GLOW, tr("menu.ambient_glow"), CAP_GLOW, vals_[ROW_PIC_GLOW]);
 		b.choice(ROW_PIC_APPLY, tr("menu.apply_to"), kApply, 2, CAP_PIC_PER_GAME, vals_[ROW_PIC_APPLY]);
 		{

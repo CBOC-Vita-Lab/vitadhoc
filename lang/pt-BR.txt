@@ -9,6 +9,16 @@ app.could_not_be_read	não pôde ser lido
 app.could_not_check_for_updates	Não foi possível procurar atualizações
 app.end_the_network_game_first	Encerre primeiro o jogo em rede.
 app.fps	%u.%u fps (%u)
+app.import_failed	Falha ao importar: seu save não mudou
+app.import_none	Nenhum outro save. Coloque um em import/
+app.import_not_used	Não deu para importar: seu save não mudou
+app.import_same	Esse save é igual ao seu
+app.import_staged	Achado, vale no próximo início. X: desfazer
+app.import_staged_old	É MAIS ANTIGO. Vale no próximo início. X: desfazer
+app.import_undone	Importação desfeita: seu save fica
+app.import_used	Save importado. O antigo está em backups
+app.import_used_new	Save importado em uso
+app.import_waiting	Outro save em import/: use Importar
 app.it_is_damaged_or_packed_in	Está danificado ou compactado de um jeito que o app não consegue ler.
 app.it_is_encrypted_or_packed_in	Está criptografado ou compactado de um jeito que o app não consegue ler.
 app.its_block_is_over_mb_too	Seu bloco tem mais de %lu MB: grande demais para descompactar.
@@ -25,6 +35,28 @@ app.save_from_retroarch_kept_in_sync	Save do RetroArch - mantido em sincronia
 app.save_imported_from	Save importado de %s
 app.stop_mystery_gift_first	Pare o Mystery Gift primeiro.
 app.stop_the_two_player_game_on	Pare primeiro o jogo para dois neste Vita.
+app.sync_both	Os dois saves mudaram ao mesmo tempo: ambos mantidos, cópias em backups, nada sobrescrito
+app.sync_both_failed	Os dois saves mudaram ao mesmo tempo e não puderam ser copiados
+app.sync_copy_failed	O save mais novo do RetroArch não pôde ser copiado: nada sobrescrito (%s)
+app.sync_differ	Seu save e o do RetroArch (%s) são diferentes: ambos mantidos, nada sobrescrito
+app.sync_differ_failed	Seu save e o do RetroArch são diferentes e não puderam ser copiados
+app.sync_export_already	Já está lá: %s
+app.sync_export_failed	Não exportado (%s): nada mudou
+app.sync_export_no_backup	Não exportado: o arquivo que já estava lá não pôde ser copiado (%s)
+app.sync_export_no_save	Este jogo ainda não tem save
+app.sync_export_ok	Cópia salva: %s
+app.sync_export_owned	%s.sav é do jogo de %s com o mesmo nome
+app.sync_export_plain	O save já é um arquivo comum: %s
+app.sync_nothing_overwritten	%s: nada sobrescrito (%s)
+app.sync_now_also	O save agora está também em %s, o RetroArch pode usá-lo
+app.sync_now_also_older	O save agora está também em %s, para o RetroArch (o antigo está em backups)
+app.sync_ours_newer	Seu save é mais novo: o antigo do RetroArch está em backups
+app.sync_ours_no_backup	Seu save não pôde ser copiado
+app.sync_ra_copy_failed	A cópia para o RetroArch não pôde ser gravada
+app.sync_ra_newer	Save mais novo do RetroArch - mantido em sincronia
+app.sync_ra_newer_not_used	O save mais novo do RetroArch não foi usado: o seu não pôde ser copiado
+app.sync_ra_no_backup	O save do RetroArch não pôde ser copiado
+app.sync_ra_older_no_backup	O save antigo do RetroArch não pôde ser copiado
 app.the_7z_file_could_not_be	Não foi possível abrir o arquivo .7z.
 app.the_game_could_not_be_read	não foi possível ler o jogo
 app.the_game_in_it_could_not	Não foi possível descompactar o jogo que está nele.
@@ -61,6 +93,27 @@ btntest.rear_top_right	TRAS. SUP. DIR.
 btntest.right_left_rewind_right_fast_forward	Direita: esquerda Voltar no tempo, direita Avanço rápido
 btntest.right_stick	ANALÓG. DIR.
 btntest.sticks_and_touch	ANALÓGICOS E TOQUE
+bubble.a_tap_on_it_opens_this_game	Um ícone próprio ao lado dos seus outros apps. Um toque nele abre este jogo de onde você parou.
+bubble.add	Adicionar à tela inicial
+bubble.adding	Adicionando %s à tela inicial
+bubble.home_screen_icon	ÍCONE NA TELA INICIAL
+bubble.keep_it	Manter
+bubble.making_the_icon	Criando o ícone...
+bubble.not_on_the_home_screen	Não está na tela inicial
+bubble.on_the_home_screen	Está na tela inicial
+bubble.one_moment	Um momento...
+bubble.put_the_file_back	Coloque o arquivo de volta e o ícone volta a funcionar.
+bubble.remove	Remover da tela inicial
+bubble.remove_the_icon	Remover o ícone
+bubble.removing	Removendo %s da tela inicial
+bubble.that_file_name_cannot_have_one	Este nome de arquivo não pode ter um ícone.
+bubble.that_is_the_most	O máximo é %d ícones. Remova um antes.
+bubble.the_icon_could_not_be_written	Não foi possível gravar o ícone no cartão.
+bubble.the_memory_card_is_too_full	O cartão está cheio demais para um ícone.
+bubble.this_game_was_not_found	Este jogo não foi encontrado
+bubble.vitadhoc_closes_for_a_moment	O VitAdhoc fecha por um momento e volta.
+bubble.vitadhoc_is_not_installed	O VitAdhoc não está instalado. Instale-o de novo e toque neste ícone.
+bubble.your_game_and_its_saves_stay	Remover o ícone não mexe no jogo nem nos saves.
 cheats.6_or_8_letters_game_genie	6 ou 8 letras (Game Genie) ou AAAA:VV (RAM). + entre códigos.
 cheats.8_digits_gameshark_or_3_3	8 dígitos (GameShark) ou 3-3-3 dígitos (Game Genie). + entre códigos.
 cheats.8_digits_space_4_digits_codebreaker	8 dígitos, espaço, 4 dígitos (CodeBreaker) ou 8 dígitos (GameShark, Action Replay). + entre linhas.
@@ -221,6 +274,7 @@ hint.sq_save_r_undo_o_back	{sq} salvar   R desfazer   {o} voltar
 hint.to_leave_hold_start_select_or	Para sair: segure Start + Select, ou toque nesta linha
 hint.tri_add_a_code_select_find	{tri} adicionar código   SELECT buscar   START procurar   {o} voltar
 hint.up_down_scroll_l_r_page	UP/DOWN rolar   L/R página   {o} voltar
+hint.x_add_o_back	{x} adicionar   {o} voltar
 hint.x_add_remove_sq_rename_tri	{x} adicionar/remover   {sq} renomear   {tri} apagar   {o} voltar
 hint.x_back_o_back	{x} voltar   {o} voltar
 hint.x_change_dpad_move_change_o	{x} alterar   DPAD mover/alterar   {o} voltar
@@ -246,6 +300,7 @@ hint.x_open_and_join_o_back	{x} abrir e entrar   {o} voltar
 hint.x_open_dpad_move_o_back	{x} abrir   DPAD mover   {o} voltar
 hint.x_open_o_back_auto_fire	{x} abrir   {o} voltar      tiro automático para A e B
 hint.x_rebind_sq_none_tri_default	{x} reatribuir   {sq} nenhum   {tri} padrão   {o} voltar      vazio = desativado
+hint.x_remove_o_back	{x} remover   {o} voltar
 hint.x_reset_o_back_blank_disabled	{x} redefinir   {o} voltar      vazio = desativado
 hint.x_retry_missing_dpad_move_o	{x} repetir faltantes   DPAD mover   {o} voltar
 hint.x_select_dpad_change_o_resume	{x} selecionar   DPAD alterar   {o} retomar
@@ -330,7 +385,7 @@ home.settings	Config.
 home.slot	Slot %d
 home.star	Favorito
 home.starred	Favoritos
-home.start_over	Recomeçar
+home.start_over	Tela de título
 home.step	Etapa
 home.the_games_you_have_not_started	Os jogos que você ainda não começou aparecem aqui.
 home.the_games_you_play_show_up	Os jogos que você joga aparecem aqui, os mais recentes primeiro.
@@ -500,14 +555,21 @@ mgift.not_listening	Sem escuta
 mgift.open_mystery_gift_in_the_game	Abra MYSTERY GIFT no jogo
 mgift.this_game_has_no_wireless	Este jogo não tem conexão sem fio
 mgift.waiting_for_a_gift	Aguardando um presente
+notice.it_was_not_finished_please_try	Não foi concluído. Tente de novo.
 notice.please_try_again_in_a_moment	Tente de novo daqui a pouco.
 notice.storage_is_still_busy	O armazenamento ainda está ocupado
 notice.the_file_may_be_damaged_or	O arquivo pode estar danificado ou não ser um jogo para este console.
 notice.the_game_was_closed	O jogo foi fechado
+notice.the_home_screen_is_full	A tela inicial está cheia. Apague alguns apps antes.
+notice.the_icon_could_not_be_added	Não foi possível adicionar o ícone
+notice.the_icon_could_not_be_removed	Não foi possível remover o ícone
+notice.the_installer_was_not_allowed	O instalador não teve permissão para iniciar.
 notice.the_launch_file_could_not_be	Não foi possível gravar o arquivo de inicialização.
 notice.the_launcher_s_path_was_used	O caminho do iniciador foi usado exatamente como escrito.
+notice.the_system_said_no	O sistema recusou (%s, 0x%08X).
 notice.the_two_player_game_could_not	Não foi possível iniciar o jogo para dois
 notice.this_game_could_not_be_started	Não foi possível iniciar este jogo
+notice.turn_on_enable_unsafe_homebrew	Ative Enable Unsafe Homebrew em HENkaku Settings.
 notice.use_same_wi_fi_or_online	Use Mesmo Wi-Fi ou Online para dois jogadores.
 online.a_compressed_zip_or_7z_cannot_be	Um .zip ou .7z compactado não pode ser verificado aqui. Descompacte o jogo na sua pasta de jogos.
 online.a_game	um jogo
@@ -845,6 +907,7 @@ settings.account	Conta
 settings.achievement_indicators	Indicadores de conquistas
 settings.achievements	Conquistas
 settings.ambient_glow	Brilho ambiente
+settings.bezel_fit	Ajustar imagem à moldura
 settings.button_mapping	Mapeamento de botões
 settings.button_test	Teste de botões
 settings.camera	Câmera
@@ -855,6 +918,7 @@ settings.controls	CONTROLES
 settings.cover_picture	Imagem da capa
 settings.covers	Capas
 settings.cpu_speed	Velocidade da CPU
+settings.crt_curve	Curvatura CRT
 settings.crt_mask	Máscara CRT
 settings.direction	Direção
 settings.display	TELA
@@ -900,6 +964,7 @@ settings.help.auto_games_that_use_the_zapper	Auto: jogos que usam a Zapper a rec
 settings.help.auto_on_where_the_game_has	Auto: ligado onde o jogo tem uma. Próxima inicialização.
 settings.help.auto_suits_most_fewer_frames_react	Auto serve para a maioria. Menos quadros reagem mais rápido, mais são mais suaves.
 settings.help.auto_uses_the_vita_s_fourth	Auto: usa o quarto núcleo do Vita se funcionar. Próximo jogo.
+settings.help.bezel_fit	Moldura com janela transparente: a imagem é ajustada dentro dela.
 settings.help.bigger_text_in_the_menus_of	Texto maior nos menus do app e dos players.
 settings.help.black_and_white_games_grey_or	Jogos em preto e branco: cinza, ou o tom do LCD original. Jogos coloridos mantêm as cores.
 settings.help.brighter_text_and_clearer_edges_in	Texto mais claro e bordas mais nítidas nos menus do app e dos players.
@@ -914,6 +979,7 @@ settings.help.colours_exactly_as_the_game_sends	Cores exatamente como o jogo as 
 settings.help.controller_a_zapper_game_is_played	Controle: um jogo de Zapper é jogado com o controle. Na próxima vez que o jogo iniciar.
 settings.help.copy_saves_and_states_from_the	Copia saves e estados do Vita que compartilha na sua Sala.
 settings.help.cross_is_a_and_confirms_in	X é A e confirma nos menus. Círculo é B.
+settings.help.crt_curve	Curva a imagem como um tubo CRT, com cantos escuros arredondados. 1 é leve, 10 forte.
 settings.help.dark_lines_between_the_rows_like	Linhas escuras entre as fileiras, como numa TV. 1 é leve, 10 é forte.
 settings.help.dark_or_light_menus	Menus escuros ou claros.
 settings.help.darkens_a_thin_line_under_every	Escurece uma linha fina sob cada fileira de pixels.
@@ -945,6 +1011,7 @@ settings.help.how_large_the_game_is_drawn	Tamanho do jogo na tela. 3x é exato e
 settings.help.how_much_sunlight_the_cartridge_s	Quanta luz solar o sensor solar do cartucho recebe.
 settings.help.how_strongly_a_turn_or_a	Com que força se sente uma virada ou inclinação.
 settings.help.how_this_game_links_link_cable	Como este jogo conecta: Cabo Link ou Adaptador sem fio.
+settings.help.import_save	X: pegar um save de import/ ou de outro emulador
 settings.help.measured_mhz	Medido: %u MHz%s
 settings.help.measured_not_known	Medido: desconhecido
 settings.help.mmpx_at_twice_its_size_crisp	MMPX no dobro do tamanho: pixel art nítida, leve para o Vita.
@@ -961,7 +1028,7 @@ settings.help.off_try_this_if_the_picture	Desligado: tente se a imagem tiver pro
 settings.help.only_start_select_or_l_r	Só Start + Select (ou L + R + Start) abre o menu.
 settings.help.pictures_a_game_prints_are_saved	As imagens que um jogo imprime são salvas em prints/. Desligado durante um link.
 settings.help.play_this_game_with_a_friend	Jogue este jogo com um amigo: um cria, o outro entra. Os dois precisam do mesmo jogo.
-settings.help.put_a_png_in_ux0_data	Ponha um PNG em ux0:data/GBAdhoc/overlays/ para emoldurar o jogo.
+settings.help.put_a_png_in_ux0_data	Coloque molduras PNG em ux0:data/GBAdhoc/overlays/ e escolha aqui.
 settings.help.redraws_curves_and_diagonals_smoothly_the	Redesenha curvas e diagonais com suavidade. O mais pesado.
 settings.help.rest_on_a_game_in_the	Pare em um jogo na tela inicial e os últimos dez segundos que você jogou dele tocam ao fundo.
 settings.help.restart_the_app_to_apply	. Reinicie o app para aplicar
@@ -1027,14 +1094,17 @@ settings.help.x_a_copy_retroarch_can_use	X: uma cópia que o RetroArch pode usar
 settings.help.x_a_picture_of_your_own	{x}: uma imagem sua como capa do jogo escolhido na lista.
 settings.help.x_a_plain_sav_beside_the_game	X: um .sav simples ao lado do jogo (mGBA, SameBoy...).
 settings.help.x_add_a_folder_ux0_roms	{x}: adicionar uma pasta (ux0:ROMS/GBA), ou escolher uma para remover.
+settings.help.x_an_icon_for_the_game_picked	{x}: um ícone deste jogo na tela inicial do Vita.
 settings.help.x_check_now_off_no_check	{x}: verificar agora. Desligado: só verifica se você pedir.
 settings.help.x_check_now_once_a_day	{x}: verificar agora. Uma vez por dia, pergunta ao GitHub se há um VitAdhoc mais novo.
 settings.help.x_type_a_folder_ux0_pictures	{x}: digitar uma pasta (ux0:pictures/VitAdhoc). Vazio: screenshots/.
-settings.help.your_picture_from_overlays_over_the	Sua imagem de overlays/ sobre o jogo (gba.png, gb.png, gbc.png ou o nome dele).
+settings.help.your_picture_from_overlays_over_the	Uma moldura de overlays/ sobre o jogo. Auto usa o PNG com o nome do jogo ou console.
 settings.help.your_retroachievements_org_account	Sua conta do retroachievements.org.
 settings.help.zapper_touch_the_screen_to_aim	Zapper: toque na tela para mirar e atirar. Na próxima vez que o jogo iniciar.
 settings.high_contrast	Alto contraste
+settings.home_screen_icon	Ícone na tela inicial
 settings.image_quality	Qualidade de imagem
+settings.import_save	Importar save de outro emulador
 settings.interface	INTERFACE
 settings.join_a_share	Entrar em um share
 settings.join_online	Entrar online
@@ -1067,7 +1137,7 @@ settings.save_type	Tipo de save
 settings.scanlines	Scanlines
 settings.screen	Tela
 settings.screen_fill	Preenchimento da tela
-settings.screen_overlay	Sobreposição de tela
+settings.screen_overlay	Moldura
 settings.screen_size	Tamanho da tela
 settings.screenshot_button_combo	Atalho de captura de tela
 settings.screenshot_folder	Pasta das capturas
@@ -1087,6 +1157,7 @@ settings.two_players	Dois jogadores
 settings.value.444_mhz_standard	444 MHz (padrão)
 settings.value.500_mhz_fast	500 MHz (rápido)
 settings.value.accurate	Preciso
+settings.value.added	Adicionado
 settings.value.all_games	todos (%s)
 settings.value.as_held_at_the_start	como no início
 settings.value.as_the_vita	 (como o Vita)
@@ -1128,6 +1199,7 @@ settings.value.marquee	Vitrine
 settings.value.min	%d min
 settings.value.most_played_first	mais jogados primeiro
 settings.value.no_game	nenhum jogo
+settings.value.none	Nenhum
 settings.value.none_shade	nenhum (tom)
 settings.value.normal	Normal
 settings.value.normal_pitch	, tom normal
@@ -1386,6 +1458,8 @@ toast.hardcore_mode_rewind_is_off	Modo Hardcore: voltar no tempo desativado
 toast.hardcore_mode_starting_from_the_save	Modo Hardcore: iniciando do save
 toast.hardcore_mode_states_cannot_be_loaded	Modo Hardcore: não é possível carregar estados
 toast.horizontal_circle_a_cross_b	Horizontal: Círculo = A, X = B
+toast.is_off_the_home_screen	%s saiu da tela inicial
+toast.is_on_the_home_screen	%s está na tela inicial
 toast.joined	Entrou em %s
 toast.joined_2	%s entrou em %s
 toast.leaderboard_attempt	Tentativa de placar: %s
@@ -1425,6 +1499,7 @@ toast.patched_since_it_was_left_starting	Recebeu patch desde que saiu: iniciando
 toast.pause_is_off_during_a_link	Pausa desativada durante um link
 toast.player_2_plays_on_the_touch	O Jogador 2 joga na tela de toque
 toast.press_the_same_button_again_to	Pressione o mesmo botão de novo para sair do RetroAchievements
+toast.press_up_again_to_start_at	Para cima de novo: ir ao título e substituir Continuar
 toast.print_could_not_be_saved	Não foi possível salvar a impressão
 toast.printed_saved_to_prints	Impresso: salvo em prints
 toast.retroachievements	RetroAchievements: %s

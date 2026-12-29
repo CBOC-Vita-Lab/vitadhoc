@@ -15,6 +15,9 @@ fail=0
 ok()  { echo "PASS  $1"; }
 bad() { echo "FAIL  $1"; fail=1; }
 
+# a power cut while a save is put in place (needs no ROM; frontend/promote.h under a Vita-like rename)
+( cd "$T" && ${CXX:-g++} -O1 "$HERE/promote_test.cpp" -o promote_test && ./promote_test ) >/dev/null 2>&1 && ok "a power cut never leaves no save" || bad "power cut during a save"
+
 W=$ROOT/PPU/HDMA/WaveHDMA/WaveHDMA.sfc
 if [ -f "$W" ]; then
 	"$TWIN" "$W" --frames 200 --pad 50:a,60:none --hashes $T/a.h >/dev/null 2>&1

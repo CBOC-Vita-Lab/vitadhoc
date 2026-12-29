@@ -29,3 +29,10 @@ public interface description, checked black-box against the console BIOS).
 0x2880 (`sound_driver.ld`, after the decompression stubs) and points the eight
 table words at it. The whole image is reproducible: ORIGINAL.bin (the 1.0 image)
 through `patch_unaligned_decomp.py`, then `splice_sound_driver.sh`.
+
+
+VitAdhoc 2.0.5 change: `swi_Div` (`source/divide.s`, upstream d1a2d19) no longer
+loops for ever on a numerator of 0x80000000: one instruction, the word at 0x17C4
+(E1510000 -> E15100A0), after the two steps above. Nothing else moved. A
+division takes a few cycles less, so `vita/link_vita.c` makes the image part of
+a GBA cable room's compatibility word.

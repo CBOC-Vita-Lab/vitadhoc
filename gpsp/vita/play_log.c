@@ -1,4 +1,5 @@
 /* play_log.c -- play_log.h. */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -168,6 +169,13 @@ int play_log_load(const char *path)
    if (!P.path[0])
       return -1;
    f = fopen(P.path, "rb");
+   if (!f && errno != ENOENT)
+   {
+      /* there, and the card would not open it: never save over it */
+      P.unread = 1;
+      fe_evt("play_log_load n=0 unread=1");
+      return -1;
+   }
    if (!f)
    {
       /* A save interrupted between "the list aside" and "the new one in":

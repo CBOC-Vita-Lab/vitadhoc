@@ -397,6 +397,162 @@ static inline int clampi(int v, int lo, int hi)
    return v < lo ? lo : (v > hi ? hi : v);
 }
 
+/* The texel (channels r, g, b, a) at (u, v) texels of `t`. */
+static void sample(const vb_tex *t, float u, float v, int filter, unsigned c[4])
+{
+   int k;
+   if (filter == VB_NEAREST)
+   {
+      uint32_t p = t->px[(size_t)clampi((int)floorf(v), 0, t->h - 1) * t->w +
+                         clampi((int)floorf(u), 0, t->w - 1)];
+      for (k = 0; k < 4; k++)
+         c[k] = (p >> (8 * k)) & 0xFF;
+   }
+   else
+   {
+      float fu = u - 0.5f, fv = v - 0.5f;
+      int u0 = (int)floorf(fu), v0 = (int)floorf(fv);
+      float wx = fu - (float)u0, wy = fv - (float)v0;
+      int ua = clampi(u0, 0, t->w - 1), ub = clampi(u0 + 1, 0, t->w - 1);
+      int va = clampi(v0, 0, t->h - 1), vb = clampi(v0 + 1, 0, t->h - 1);
+      uint32_t c00 = t->px[(size_t)va * t->w + ua];
+      uint32_t c10 = t->px[(size_t)va * t->w + ub];
+      uint32_t c01 = t->px[(size_t)vb * t->w + ua];
+      uint32_t c11 = t->px[(size_t)vb * t->w + ub];
+      for (k = 0; k < 4; k++)
+      {
+         float p00 = (float)((c00 >> (8 * k)) & 0xFF);
+         float p10 = (float)((c10 >> (8 * k)) & 0xFF);
+         float p01 = (float)((c01 >> (8 * k)) & 0xFF);
+         float p11 = (float)((c11 >> (8 * k)) & 0xFF);
+         float top = p00 + (p10 - p00) * wx;
+         float bot = p01 + (p11 - p01) * wx;
+         c[k] = (unsigned)(top + (bot - top) * wy + 0.5f);
+      }
+   }
+}
+
+/* One triangle, the GPU's way: pixel centres, 1/256 pixel positions and the
+ * top-left rule, so triangles that share an edge never paint a pixel twice
+ * (nor miss one).  a[k][0..5]: u, v, then r, g, b, a of corner k. */
+static void triangle(const vb_tex *t, const float x[3], const float y[3],
+                     float a[3][6], const unsigned tint[4], int filter)
+{
+   long long X[3], Y[3], area, w0[3], dx[3], dy[3];
+   int i, k, ix0, ix1, iy0, iy1, px, py, o[3] = { 0, 1, 2 };
+   for (i = 0; i < 3; i++)
+   {
+      X[i] = (long long)floorf(x[i] * 256.0f + 0.5f);
+      Y[i] = (long long)floorf(y[i] * 256.0f + 0.5f);
+   }
+   area = (X[1] - X[0]) * (Y[2] - Y[0]) - (Y[1] - Y[0]) * (X[2] - X[0]);
+   if (!area)
+      return;
+   if (area < 0)
+   {
+      o[1] = 2; o[2] = 1; area = -area;
+   }
+   {
+      float lx = x[0], hx = x[0], ly = y[0], hy = y[0];
+      for (i = 1; i < 3; i++)
+      {
+         if (x[i] < lx) lx = x[i];
+         if (x[i] > hx) hx = x[i];
+         if (y[i] < ly) ly = y[i];
+         if (y[i] > hy) hy = y[i];
+      }
+      ix0 = clampi((int)floorf(lx), 0, g_tw);
+      ix1 = clampi((int)ceilf(hx) + 1, 0, g_tw);
+      iy0 = clampi((int)floorf(ly), 0, g_th);
+      iy1 = clampi((int)ceilf(hy) + 1, 0, g_th);
+   }
+   for (i = 0; i < 3; i++)
+   {
+      /* the edge opposite corner i, going from corner p to corner q */
+      int p = o[(i + 1) % 3], q = o[(i + 2) % 3];
+      long long ex = X[q] - X[p], ey = Y[q] - Y[p];
+      int topleft = ey < 0 || (ey == 0 && ex > 0);
+      dx[i] = -ey * 256;
+      dy[i] = ex * 256;
+      w0[i] = ex * (((long long)iy0 << 8) + 128 - Y[p]) -
+              ey * (((long long)ix0 << 8) + 128 - X[p]) - (topleft ? 0 : 1);
+   }
+   for (py = iy0; py < iy1; py++)
+   {
+      uint32_t *d = g_tgt + (size_t)py * g_tw;
+      long long w[3];
+      for (i = 0; i < 3; i++)
+         w[i] = w0[i] + dy[i] * (py - iy0);
+      for (px = ix0; px < ix1; px++)
+      {
+         if ((w[0] | w[1] | w[2]) >= 0)
+         {
+            float b1 = (float)w[1] / (float)area, b2 = (float)w[2] / (float)area;
+            float b0 = 1.0f - b1 - b2, at[6];
+            unsigned c[4];
+            for (k = 0; k < 6; k++)
+               at[k] = b0 * a[o[0]][k] + b1 * a[o[1]][k] + b2 * a[o[2]][k];
+            if (t)
+               sample(t, at[0], at[1], filter, c);
+            else
+               for (k = 0; k < 4; k++)
+                  c[k] = (unsigned)clampi((int)(at[2 + k] + 0.5f), 0, 255);
+            if (t)
+               for (k = 0; k < 4; k++)
+                  c[k] = (c[k] * tint[k] + 127) / 255;
+            d[px] = g_mul ? blend_mul(d[px], c[0], c[1], c[2])
+                          : blend(d[px], c[0], c[1], c[2], c[3]);
+         }
+         for (i = 0; i < 3; i++)
+            w[i] += dx[i];
+      }
+   }
+}
+
+void vb_tmesh(vb_tex *t, const pkc_vert *v, int n, uint32_t tint, int filter,
+              int mul)
+{
+   unsigned tn[4];
+   int i, k;
+   if (!t || !v || n < 3 || noraster() || t->px == g_tgt)
+      return;
+   for (k = 0; k < 4; k++)
+      tn[k] = (tint >> (8 * k)) & 0xFF;
+   g_mul = mul;
+   for (i = 0; i + 2 < n; i++)
+   {
+      float x[3], y[3], a[3][6];
+      memset(a, 0, sizeof(a));
+      for (k = 0; k < 3; k++)
+      {
+         x[k] = v[i + k].x; y[k] = v[i + k].y;
+         a[k][0] = v[i + k].u; a[k][1] = v[i + k].v;
+      }
+      triangle(t, x, y, a, tn, filter);
+   }
+   g_mul = 0;
+}
+
+void vb_cmesh(const pkc_cvert *v, int n, int list)
+{
+   static const unsigned white[4] = { 255, 255, 255, 255 };
+   int i, k, c;
+   if (!v || n < 3 || noraster())
+      return;
+   for (i = 0; i + 2 < n; i += list ? 3 : 1)
+   {
+      float x[3], y[3], a[3][6];
+      for (k = 0; k < 3; k++)
+      {
+         x[k] = v[i + k].x; y[k] = v[i + k].y;
+         a[k][0] = a[k][1] = 0.0f;
+         for (c = 0; c < 4; c++)
+            a[k][2 + c] = (float)((v[i + k].c >> (8 * c)) & 0xFF);
+      }
+      triangle(NULL, x, y, a, white, VB_NEAREST);
+   }
+}
+
 void vb_tquads(vb_tex *t, const vb_tquad *q, int n, uint32_t tint, int filter)
 {
    unsigned tr = tint & 0xFF, tg = (tint >> 8) & 0xFF;

@@ -1,5 +1,6 @@
 #include "fe_util.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -569,6 +570,8 @@ int fe_ini_doc_load(fe_ini_doc *d, const char *path)
    memset(d, 0, sizeof(*d));
    ini_lookups++;                       /* it is a file open, like a get */
    f = fopen(path, "rb");
+   if (!f && errno != ENOENT)
+      return -1;                         /* there, but it would not open */
    if (!f && fe_ini_recover(path) > 0)
       f = fopen(path, "rb");
    if (!f)
@@ -898,6 +901,8 @@ int fe_ini_set(const char *path, const char *key, const char *value)
    if (ini_doc_for(path))
       return fe_ini_doc_set(ini_doc_for(path), key, value);
    f = fopen(path, "r");
+   if (!f && errno != ENOENT)
+      return -1;                         /* there, but it would not open */
    if (f)
    {
       n = fread(buf, 1, sizeof(buf) - 1, f);

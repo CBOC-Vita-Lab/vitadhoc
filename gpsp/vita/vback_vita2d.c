@@ -724,6 +724,59 @@ void vb_tquads_mul(vb_tex *t, const vb_tquad *q, int n, int filter)
    vita2d_set_blend_mode_mul(0);
 }
 
+/* The CRT curve's triangles (vback.h): the same two programs, strips. */
+void vb_tmesh(vb_tex *t, const pkc_vert *m, int n, uint32_t tint, int filter,
+              int mul)
+{
+   SceGxmTextureFilter f = filter == VB_LINEAR ? SCE_GXM_TEXTURE_FILTER_LINEAR
+                                               : SCE_GXM_TEXTURE_FILTER_POINT;
+   vita2d_texture_vertex *v;
+   float iw, ih;
+   int i;
+   if (!t || !m || n < 3 || n > 65535 || !g_open || g_rt)
+      return;
+   v = (vita2d_texture_vertex *)vita2d_pool_memalign(
+          (unsigned)n * sizeof(vita2d_texture_vertex),
+          sizeof(vita2d_texture_vertex));
+   if (!v)
+      return;
+   iw = 1.0f / (float)t->w;
+   ih = 1.0f / (float)t->h;
+   for (i = 0; i < n; i++)
+   {
+      v[i].x = m[i].x; v[i].y = m[i].y; v[i].z = 0.5f;
+      v[i].u = m[i].u * iw; v[i].v = m[i].v * ih;
+   }
+   if (mul && !vita2d_set_blend_mode_mul(1))
+      return;
+   vita2d_texture_set_filters(t->t, f, f);
+   if (!vita2d_fragment_fence_record(&t->readers))
+      t->unfenced = 1;
+   vita2d_draw_array_textured(t->t, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v,
+                              (size_t)n, tint);
+   if (mul)
+      vita2d_set_blend_mode_mul(0);
+}
+
+void vb_cmesh(const pkc_cvert *m, int n, int list)
+{
+   vita2d_color_vertex *v;
+   int i;
+   if (!m || n < 3 || n > 65535 || !g_open || g_rt)
+      return;
+   v = (vita2d_color_vertex *)vita2d_pool_memalign(
+          (unsigned)n * sizeof(vita2d_color_vertex),
+          sizeof(vita2d_color_vertex));
+   if (!v)
+      return;
+   for (i = 0; i < n; i++)
+   {
+      v[i].x = m[i].x; v[i].y = m[i].y; v[i].z = 0.5f; v[i].color = m[i].c;
+   }
+   vita2d_draw_array(list ? SCE_GXM_PRIMITIVE_TRIANGLES
+                          : SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v, (size_t)n);
+}
+
 int vb_readback(uint32_t *dst)
 {
    const uint32_t *fb;

@@ -12,6 +12,7 @@
 #include "pk_gfx_vita.h"
 #include <vita2d.h>
 #include "vita2d_fake.h"
+#include "pk_crt.h"
 #include <math.h>
 #include <stdio.h>
 #include <thread>
@@ -201,6 +202,33 @@ static void app_text_format()
 	EXPECT(sw.alpha_from_data && !sw.rgb_from_data);
 }
 
+/* 6. the CRT mask bent with the picture (pk_crt.h, pk_curve_vita.h): one strip, multiplied over it, inside the bent outline; at
+ * curve 0 the flat quad, as before */
+static void bent_mask()
+{
+	for (int level = 0; level <= 10; level += 5) {
+		fakegxm::reset();
+		fakegxm::clear(0xFFFFFFFFu);
+		VitaGfx g;
+		CrtMask m;
+		const pkc_frame f = { 117, 0, 726, 544, level };
+		m.prepare(&g, 6, 726, 256);
+		m.draw(&g, 6, f.x, f.y, f.w, f.h, 256, &f);
+		EXPECT(fakegxm::bad_calls() == 0);
+		EXPECT(fakegxm::mesh_draws() == (level ? 1 : 0));
+		if (level) {
+			const uint32_t *fb = fakegxm::framebuffer();
+			long mid = 0, out = 0;
+			for (int y = 200; y < 344; y++) for (int x = 300; x < 660; x++) mid += (fb[y * 960 + x] & 0xFFFFFF) != 0xFFFFFF;
+			for (int y = 0; y < 544; y++) for (int x = 0; x < 960; x++) if (x < 117 || x >= 843) out += (fb[y * 960 + x] & 0xFFFFFF) != 0xFFFFFF;
+			out += (fb[2 * 960 + 119] & 0xFFFFFF) != 0xFFFFFF;       /* the corner that was cut */
+			EXPECT(mid > 144 * 360 / 2 && out == 0);
+		}
+		m.release();
+	}
+	fakegxm::reset();
+}
+
 int main()
 {
 	text_is_not_boxes();
@@ -208,6 +236,7 @@ int main()
 	same_as_soft();
 	thread_hazard_is_seen();
 	app_text_format();
+	bent_mask();
 	printf("vita_gxm: %d checks, %d failed\n", g_checks, g_fail);
 	return g_fail ? 1 : 0;
 }

@@ -154,6 +154,7 @@ menu.auto_adapts_to_keep_60_fps	Auto passt sich an, um 60 fps zu halten; glätte
 menu.back	Zurück
 menu.back_to_the_game	Zurück zum Spiel
 menu.back_to_the_game_list	Zurück zur Spieleliste?
+menu.bends_the_picture_like_a_crt_tube	Wölbt das Bild wie eine Bildröhre, mit runden dunklen Ecken. 1 ist leicht, 10 stark.
 menu.bigger_text_in_the_menus_of	Größerer Text in den Menüs der App und der Player.
 menu.bilinear	Bilinear
 menu.brighter_text_and_clearer_edges_in	Hellerer Text und klarere Kanten in den Menüs der App und der Player.
@@ -179,6 +180,7 @@ menu.controls_reset_to_the_defaults	Steuerung auf Standard zurückgesetzt
 menu.controls_save_failed	Steuerung ließ sich nicht speichern: %s
 menu.could_not_change_slot_lock	Slot-Sperre konnte nicht geändert werden
 menu.could_not_save_the_state_the	Savestate nicht gespeichert: Das Spiel ließ sich nicht erfassen
+menu.crt_curve	CRT-Wölbung
 menu.crt_mask	CRT-Maske
 menu.customised	Angepasst
 menu.d_pad	Steuerkreuz
@@ -420,6 +422,8 @@ patch.the_patched_rom_does_not_match	Das gepatchte ROM passt nicht zur Prüfsumm
 patch.the_patched_rom_would_be_too	Das gepatchte ROM wäre zu groß
 patch.this_patch_was_made_for_a	Dieser Patch ist für ein anderes ROM gemacht
 player.a_name_for_it_you_can	Ein Name dafür (darf leer bleiben)
+player.a_png_in_overlays_drawn_over	Ein Rahmen aus overlays/ über dem Spiel. Auto nimmt das PNG mit Spiel- oder Konsolennamen.
+player.bezel	Rahmen
 player.brought_in_the_newer_retroarch_save	Neueren RetroArch-Spielstand übernommen
 player.cancel_hint	%s: Abbrechen
 player.cheat_added	Cheat hinzugefügt und an: %s
@@ -437,6 +441,7 @@ player.could_not_save_the_screen_settings	Bildschirmeinstellungen nicht gespeich
 player.draws_each_picture_on_its_own	Zeichnet jedes Bild in einem eigenen Thread, sodass aufwendige Bildoptionen das Spiel nicht bremsen. Schalte es aus, falls das Bild je Probleme macht.
 player.european_games_run_at_50_hz	Europäische Spiele laufen mit 50 Hz. Weiches 50 Hz spielt sie im echten Tempo und glättet das Bild: Jeder sechste Refresh zeigt eine Mischung aus zwei Frames. Echtes 50 Hz zeigt jeden sechsten Frame doppelt; Schnelles 60 Hz lässt sie 20 % schneller laufen, wie auf einem 60-Hz-Bildschirm.
 player.fast_60_hz	Schnelles 60 Hz
+player.fit_picture_to_bezel	Bild in Rahmen einpassen
 player.game_not_started_err	Dieses Spiel ließ sich nicht starten: %s
 player.moved_old_states	%d alte Savestates in die neuen Slots verschoben
 player.moved_one_old_state	%d alter Savestate in die neuen Slots verschoben
@@ -476,6 +481,7 @@ player.true_50_hz	Echtes 50 Hz
 player.two_player_game	Zwei-Spieler-Spiel
 player.unknown_error	unbekannter Fehler
 player.video_filter	Videofilter
+player.when_a_bezel_has_a_see	Rahmen mit durchsichtigem Fenster: Das Bild wird hineingepasst.
 player.when_a_scene_is_too_heavy	Ist eine Szene für jeden Frame zu aufwendig, wird jeder zweite Frame gezeigt, gleichmäßig. Das Spiel selbst behält volles Tempo.
 ra.achievement	Erfolg: %s (%u)
 ra.achievements_sent	Erfolge gesendet

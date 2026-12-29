@@ -58,6 +58,8 @@ APP_SRCS      += update_check.c update_ver.c
 APP_SRCS      += preview_vita.c
 APP_SRCS      += menu_diag.c
 APP_SRCS      += menu_load.c menu_files.c
+# the covers read ahead of the Home's row (#18)
+APP_SRCS      += cover_preload.c
 # names in other alphabets: kana, kanji, Hangul, accents, drawn from font files
 # on demand (vglyph.h; playerkit's glyph cache, MIT, in glyph_glue.cpp)
 APP_SRCS      += vglyph.c glyph_glue.cpp
@@ -75,6 +77,9 @@ APP_SRCS      += ahead_glue.cpp
 # what the game list knows about a cartridge (names, blurbs) and its box art
 # fetched by itself (gamedb.h, artfetch.h)
 APP_SRCS      += gamedb.c artfetch.c cover_custom.c
+# a game's own icon on the home screen (bubble_app.h; the installing itself is
+# bubble.bin's, a separate program: bubble/Makefile)
+APP_SRCS      += bubble_app.c bubble_pkg.c bubble_art.c
 # the GBA's picture drawn on another core (render_thread.h)
 APP_SRCS      += render_thread.c
 # the CPU speed setting (500 MHz, PSVshell profile)

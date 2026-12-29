@@ -23,7 +23,8 @@ std::map<const vita2d_texture *, Tex *> g_tex;
 std::vector<uint32_t> g_fb(W * H, 0xFF000000u);
 std::vector<fakegxm::TexDraw> g_draws;
 std::vector<void *> g_pool;
-int g_bad = 0;
+int g_bad = 0, g_mesh = 0;
+bool g_mul = false;
 bool g_clip = false;
 int g_cx0 = 0, g_cy0 = 0, g_cx1 = W - 1, g_cy1 = H - 1;
 
@@ -94,12 +95,13 @@ void reset()
 	g_pool.clear();
 	g_fb.assign((size_t) W * H, 0xFF000000u);
 	g_draws.clear();
-	g_bad = 0; g_clip = false;
+	g_bad = 0; g_mesh = 0; g_mul = false; g_clip = false;
 }
 void clear(uint32_t abgr) { g_fb.assign((size_t) W * H, abgr | 0xFF000000u); }
 const std::vector<TexDraw> &tex_draws() { return g_draws; }
 const uint32_t *framebuffer() { return &g_fb[0]; }
 int bad_calls() { return g_bad; }
+int mesh_draws() { return g_mesh; }
 
 }  // namespace fakegxm
 
@@ -149,8 +151,38 @@ void vita2d_free_texture(vita2d_texture *t)
 	delete x; g_tex.erase(t); free(t);
 }
 void vita2d_wait_rendering_done() {}
-static int g_mul_calls;
-int vita2d_set_blend_mode_mul(int enable) { g_mul_calls += enable ? 1 : 0; return 1; }      /* the CRT mask's multiply draw: not modelled by this rasteriser */
+int vita2d_set_blend_mode_mul(int enable) { g_mul = enable != 0; return 1; }      /* the CRT mask's multiply draw: modelled for strips only */
+unsigned int vita2d_texture_get_width(const vita2d_texture *t) { Tex *x = get(t); if (!x) { g_bad++; return 1; } return x->w; }
+unsigned int vita2d_texture_get_height(const vita2d_texture *t) { Tex *x = get(t); if (!x) { g_bad++; return 1; } return x->h; }
+
+/* a bent picture (pk_curve.h): a strip, u and v 0..1; 32 bit textures, the nearest texel, src-over or multiply */
+void vita2d_draw_array_textured(const vita2d_texture *t, SceGxmPrimitiveType mode, const vita2d_texture_vertex *v, size_t n, unsigned int color)
+{
+	Tex *T = get(t);
+	if (!T || !v || mode != SCE_GXM_PRIMITIVE_TRIANGLE_STRIP || n < 3 || n > 65535 || T->bpp != 4 || color != 0xFFFFFFFFu) { g_bad++; return; }
+	g_mesh++;
+	for (size_t i = 0; i < n; i++)
+		if (!(v[i].u >= -0.001f && v[i].u <= 1.001f && v[i].v >= -0.001f && v[i].v <= 1.001f)) { g_bad++; return; }
+	for (size_t i = 0; i + 2 < n; i++) {
+		const vita2d_texture_vertex &a = v[i], &b = v[i + 1], &c = v[i + 2];
+		const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+		if (fabsf(area) < 1e-6f) continue;
+		for (int y = (int) floorf(fminf(a.y, fminf(b.y, c.y))); y <= (int) fmaxf(a.y, fmaxf(b.y, c.y)); y++)
+			for (int x = (int) floorf(fminf(a.x, fminf(b.x, c.x))); x <= (int) fmaxf(a.x, fmaxf(b.x, c.x)); x++) {
+				const float px = (float) x + 0.5f, py = (float) y + 0.5f;
+				const float w0 = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area, w1 = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area, w2 = 1 - w0 - w1;
+				if (w0 < 0 || w1 < 0 || w2 < 0 || x < 0 || y < 0 || x >= W || y >= H) continue;
+				unsigned sx = (unsigned) ((a.u * w0 + b.u * w1 + c.u * w2) * (float) T->w), sy = (unsigned) ((a.v * w0 + b.v * w1 + c.v * w2) * (float) T->h);
+				if (sx >= T->w) sx = T->w - 1;
+				if (sy >= T->h) sy = T->h - 1;
+				const uint8_t *p = &T->data[(size_t) sy * T->stride + (size_t) sx * 4];
+				if (g_mul) {
+					const uint32_t d = g_fb[(size_t) y * W + x];
+					g_fb[(size_t) y * W + x] = 0xFF000000u | (((d >> 16) & 255) * p[2] / 255) << 16 | (((d >> 8) & 255) * p[1] / 255) << 8 | ((d & 255) * p[0] / 255);
+				} else blend(x, y, p[0], p[1], p[2], p[3] / 255.0f);
+			}
+	}
+}
 void *vita2d_texture_get_datap(const vita2d_texture *t) { Tex *x = get(t); if (!x) { g_bad++; return 0; } if (x->owner != std::this_thread::get_id()) x->owner = std::thread::id(); return &x->data[0]; }
 unsigned int vita2d_texture_get_stride(const vita2d_texture *t) { Tex *x = get(t); return x ? x->stride : 0; }
 void vita2d_texture_set_filters(vita2d_texture *t, SceGxmTextureFilter a, SceGxmTextureFilter b) { Tex *x = get(t); if (x) { x->minf = a; x->magf = b; } }

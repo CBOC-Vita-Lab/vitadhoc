@@ -162,6 +162,15 @@ gbadhoc-objrand.gba: crt0.S objrand.c gba.ld
 	$(CROSS)objcopy -O binary gbadhoc-objrand.elf $@
 	@ls -l $@
 
+# A cartridge that stops, for the log's report (app_tests.py, stuck): stuck.c.
+.PHONY: stuck
+stuck: gbadhoc-stuck.gba
+gbadhoc-stuck.gba: crt0.S stuck.c gba.ld
+	$(CROSS)gcc $(CFLAGS) -nostdlib -nostartfiles -T gba.ld -o gbadhoc-stuck.elf \
+	  crt0.S stuck.c -lgcc
+	$(CROSS)objcopy -O binary gbadhoc-stuck.elf $@
+	@ls -l $@
+
 # Self-modifying RAM code (app_tests.py, smc; SMC_RANGE): see smc.c.
 .PHONY: smc
 smc: gbadhoc-smc.gba

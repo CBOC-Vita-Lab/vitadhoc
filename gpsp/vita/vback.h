@@ -35,6 +35,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "pk_curve.h"          /* the bent picture's vertices (playerkit/src) */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -162,6 +164,14 @@ void vb_text_mark(void);
  * multiply blend state (third_party/vita2d, vita2d_set_blend_mode_mul).  The
  * CRT mask is drawn with it. */
 void vb_tquads_mul(vb_tex *t, const vb_tquad *q, int n, int filter);
+
+/* Triangles, for the CRT curve (pk_curve.h): the frame only, never scissored.
+ * vb_tmesh is a textured TRIANGLE STRIP (u, v in texels; one tint, one filter;
+ * mul != 0: the multiply blend of vb_tquads_mul).  vb_cmesh is coloured
+ * triangles, a strip, or a plain list with list != 0; src-over. */
+void vb_tmesh(vb_tex *t, const pkc_vert *v, int n, uint32_t tint, int filter,
+              int mul);
+void vb_cmesh(const pkc_cvert *v, int n, int list);
 
 /* The composed frame (what the last/next present shows), as VB_W x VB_H
  * 0xAABBGGRR words.  Closes the frame.  0 = ok. */

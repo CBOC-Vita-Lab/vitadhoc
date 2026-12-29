@@ -25,8 +25,8 @@
 #   VERSION=4.1.1        the GBAdhoc release the core started from
 #   CORE_VERSION=...     what the log, link compatibility and RetroAchievements
 #                        report as the core: VERSION plus the 4.5.0 fixes taken in
-#   APP_VER=02.04        PARAM.SFO version (NN.NN), decoupled from VERSION and
-#                        CORE_VERSION so LiveArea/VitaShell/VitaDB show 2.04
+#   APP_VER=02.05        PARAM.SFO version (NN.NN), decoupled from VERSION and
+#                        CORE_VERSION so LiveArea/VitaShell/VitaDB show 2.05
 #                        while link compatibility stays intact
 #   TITLE_ID=GBAD00001   the bubble's id (4 letters + 5 digits)
 #   ARM_FAR_STUBS=1      build the core with -DARM_FAR_STUBS (arm/: stubs
@@ -38,7 +38,12 @@
 #                        explicitly so the SFO does not change with the
 #                        toolchain.  The heap fits either way (heap_vita.c).
 #   UNSAFE=1             an "unsafe" eboot (extended permissions).  Nothing
-#                        here needs it; a kernel-plugin feature would.
+#                        here needs it; what does (the home screen icons) is
+#                        bubble.bin, a program of its own (bubble/Makefile).
+#   BUBBLES=1            a package with the home screen icons' two programs
+#                        (still being tested; releases leave them out): the app
+#                        then offers icons, and VitaShell asks its extended
+#                        permissions question when it installs the package
 #   EXTRA_CFLAGS=...     one-off core defines
 #
 # WHAT THE APP IS MADE OF is not listed here: app.mk has the one list of
@@ -168,10 +173,17 @@ $(NEON_MEMOPS_OBJ): ../../playerkit/vita/pk_neon_memops.c $(APP_STAMP)
 	@mkdir -p $(dir $@)
 	$(CC) $(APP_FLAGS) -O3 -fno-tree-loop-distribute-patterns -c -o $@ $<
 endif
+# VitaSDK's rename() removes the destination even when the source is missing (playerkit/vita/pk_rename.c).
+RENAME_LD := -Wl,--wrap=rename
+RENAME_OBJ := $(B)/app/pk_rename.o
+APP_OBJS += $(RENAME_OBJ)
+$(RENAME_OBJ): ../../playerkit/vita/pk_rename.c $(APP_STAMP)
+	@mkdir -p $(dir $@)
+	$(CC) $(APP_FLAGS) -c -o $@ $<
 LINK_STAMP := $(B)/.linkflags
 $(LINK_STAMP): FORCE
 	@mkdir -p $(dir $@)
-	@printf '%s\n' $(call shq,$(STDIO_LOCK_LD) | $(NEON_MEMOPS_LD)) > $@.new
+	@printf '%s\n' $(call shq,$(STDIO_LOCK_LD) | $(NEON_MEMOPS_LD) | $(RENAME_LD)) > $@.new
 	@cmp -s $@.new $@ || cp $@.new $@
 	@rm -f $@.new
 # What the app calls, each list after what uses it: the UI and the renderer
@@ -221,6 +233,26 @@ SNES_BIN := ../../snes/vita/build/snes.bin
 VPK_EXTRA += $(SNES_BIN)=snes.bin \
              ../../snes/core/LICENSE=licenses/Snes9x-LICENSE.txt \
              ../../snes/core/PROVENANCE.md=licenses/Snes9x-PROVENANCE.md
+# ---- a game's icon on the home screen (VitAdhoc 2.0.5) ----------------------
+# bubble.bin installs or removes one icon with the system's own installer and
+# is the package's only program with extended permissions; bubble/launcher.bin
+# is what an icon runs.  Both SEPARATE PROGRAMS built by bubble/Makefile and
+# only packed here.  bubble.bin holds code from VitaShell (GPL-3.0-or-later);
+# nothing of it is linked into eboot.bin (GPL-2.0).
+# VitaShell asks "This package requests extended permissions ... continue?" for
+# any package with a program that imports ScePromoterUtil (archive.c,
+# archiveCheckFilesForUnsafeFself), and bubble.bin does.
+BUBBLES ?= 0
+ifneq ($(BUBBLES),0)
+BUBBLE_BINS := bubble/build/bubble.bin bubble/build/launcher.bin
+VPK_EXTRA += bubble/build/bubble.bin=bubble.bin \
+             bubble/build/launcher.bin=bubble/launcher.bin
+endif
+bubble-programs:
+	+$(MAKE) -C bubble TITLE_ID=$(TITLE_ID)
+ifneq ($(BUBBLE_BINS),)
+$(BUBBLE_BINS): bubble-programs ;
+endif
 # The sub-make inherits this make's job slots (no -j1: snes/vita's rules are
 # independent per object and the link waits for all of them).  It always runs,
 # so a changed SNES source is seen; it touches snes.bin only when it relinks.
@@ -278,7 +310,7 @@ $(foreach s,$(APP_ALL_VITA),$(eval $(call APP_RULE,$(s))))
 # so --gc-sections cannot discard them.
 # Order: B before A is irrelevant to the result (their symbols are disjoint);
 # the archive last, so only what something references is pulled from it.
-LINK_ELF = $(CC) -Wl,-q -Wl,--gc-sections -Wl,-u,sceUserMainThreadStackSize -Wl,-u,gpsp_pixfmt_agreed $(STDIO_LOCK_LD) $(NEON_MEMOPS_LD) -Wl,-Map,$(B)/gbadhoc.map -o $(ELF) $(APP_OBJS) \
+LINK_ELF = $(CC) -Wl,-q -Wl,--gc-sections -Wl,-u,sceUserMainThreadStackSize -Wl,-u,gpsp_pixfmt_agreed $(STDIO_LOCK_LD) $(NEON_MEMOPS_LD) $(RENAME_LD) -Wl,-Map,$(B)/gbadhoc.map -o $(ELF) $(APP_OBJS) \
 	  $(VITA_UI_SHADERS) $(FE_OBJS) $(GB_OBJS) $(CORE_R) $(CORE_B) $(CORE_A) $(1) $(LIBS)
 
 # A WEAK undefined symbol links without complaint and is a null call or a
@@ -348,7 +380,7 @@ $(SELF): $(VELF)
 
 # APP_VER is NN.NN (shown in LiveArea, VitaShell and VitaDB), decoupled from
 # VERSION and CORE_VERSION (4.1.1+4.5.0fixes) so link compatibility stays intact.
-APP_VER ?= 02.04
+APP_VER ?= 02.05
 $(SFO): Makefile $(APP_STAMP)
 	@mkdir -p $(dir $@)
 	$(VITASDK)/bin/vita-mksfoex -s TITLE_ID=$(TITLE_ID) -s APP_VER=$(APP_VER) \
@@ -369,7 +401,7 @@ $(VPK): $(SELF) $(SFO) $(LIVEAREA) $(VPK_EXTRA_FILES)
 # The result has the same member list, order, modes and per-member contents
 # as `make vpk`; tools/build/vpk_repack.py verifies that before it replaces
 # the old file.  Releases are built with `make vpk` from a clean tree.
-vpk-repack: $(SFO) $(SNES_BIN) $(MD_BIN)
+vpk-repack: $(SFO) $(SNES_BIN) $(MD_BIN) $(BUBBLE_BINS)
 	@test -f $(VPK) || { echo "vpk-repack: no $(VPK) yet: run make vpk once first"; exit 1; }
 	@test -f $(SELF) || { echo "vpk-repack: no $(SELF): run make first"; exit 1; }
 	python3 ../../tools/build/vpk_repack.py $(VPK) -s $(SFO) -b $(SELF) $(VPK_FILES)
@@ -402,4 +434,4 @@ clean:
 
 include ../../tools/build/ccache-stats.mk
 -include $(APP_OBJS:.o=.d)
-.PHONY: all vpk vpk-repack assets report clean FORCE
+.PHONY: all vpk vpk-repack assets report clean FORCE bubble-programs

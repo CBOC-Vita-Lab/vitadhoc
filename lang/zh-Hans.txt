@@ -9,6 +9,16 @@ app.could_not_be_read	无法读取
 app.could_not_check_for_updates	无法检查更新
 app.end_the_network_game_first	请先结束联网游戏。
 app.fps	%u.%u 帧/秒 (%u)
+app.import_failed	导入失败，你的存档未改动
+app.import_none	没有找到其他存档。请放入 import/
+app.import_not_used	无法导入，你的存档未改动
+app.import_same	该存档与你的存档相同
+app.import_staged	已找到，下次启动时使用。X：撤销
+app.import_staged_old	找到的存档较旧，下次启动时使用。X：撤销
+app.import_undone	已撤销导入，保留你的存档
+app.import_used	已使用导入的存档。旧存档在 backups
+app.import_used_new	已使用导入的存档
+app.import_waiting	import/ 中有另一个存档：请用导入功能
 app.it_is_damaged_or_packed_in	文件已损坏，或打包方式无法读取。
 app.it_is_encrypted_or_packed_in	文件已加密，或打包方式无法读取。
 app.its_block_is_over_mb_too	其数据块超过 %lu MB，太大无法解压。
@@ -25,6 +35,28 @@ app.save_from_retroarch_kept_in_sync	来自 RetroArch 的存档，保持同步
 app.save_imported_from	已从 %s 导入存档
 app.stop_mystery_gift_first	请先停止神秘礼物。
 app.stop_the_two_player_game_on	请先停止这台 Vita 上的双人游戏。
+app.sync_both	两个存档同时有改动：都已保留，副本在 backups，未覆盖任何文件
+app.sync_both_failed	两个存档同时有改动，且无法备份
+app.sync_copy_failed	无法复制 RetroArch 较新的存档，未覆盖任何文件 (%s)
+app.sync_differ	你的存档与 RetroArch 的存档 (%s) 不同：都已保留，未覆盖任何文件
+app.sync_differ_failed	你的存档与 RetroArch 的存档不同，且无法备份
+app.sync_export_already	已存在：%s
+app.sync_export_failed	未导出 (%s)，未作任何改动
+app.sync_export_no_backup	未导出：无法备份原有文件 (%s)
+app.sync_export_no_save	此游戏还没有存档
+app.sync_export_ok	已保存副本：%s
+app.sync_export_owned	%s.sav 属于同名的 %s 游戏
+app.sync_export_plain	存档已是普通文件：%s
+app.sync_nothing_overwritten	%s，未覆盖任何文件 (%s)
+app.sync_now_also	存档现也在 %s，RetroArch 可以使用
+app.sync_now_also_older	存档现也在 %s，供 RetroArch 使用（旧存档在 backups）
+app.sync_ours_newer	你的存档较新：RetroArch 的旧存档在 backups
+app.sync_ours_no_backup	无法备份你的存档
+app.sync_ra_copy_failed	无法写入供 RetroArch 使用的副本
+app.sync_ra_newer	已使用 RetroArch 较新的存档，保持同步
+app.sync_ra_newer_not_used	未使用 RetroArch 较新的存档：无法备份你的存档
+app.sync_ra_no_backup	无法备份 RetroArch 的存档
+app.sync_ra_older_no_backup	无法备份 RetroArch 较旧的存档
 app.the_7z_file_could_not_be	无法打开 .7z 文件。
 app.the_game_could_not_be_read	无法读取游戏
 app.the_game_in_it_could_not	无法解压其中的游戏。
@@ -61,6 +93,27 @@ btntest.rear_top_right	背面右上
 btntest.right_left_rewind_right_fast_forward	右侧：左为倒带，右为快进
 btntest.right_stick	右摇杆
 btntest.sticks_and_touch	摇杆与触摸
+bubble.a_tap_on_it_opens_this_game	与其他应用并列的专属图标。点一下就从上次离开的地方打开这个游戏。
+bubble.add	添加到主屏幕
+bubble.adding	正在把 %s 添加到主屏幕
+bubble.home_screen_icon	主屏幕图标
+bubble.keep_it	保留
+bubble.making_the_icon	正在制作图标...
+bubble.not_on_the_home_screen	不在主屏幕上
+bubble.on_the_home_screen	已在主屏幕上
+bubble.one_moment	请稍候...
+bubble.put_the_file_back	把文件放回原处，图标就能再用。
+bubble.remove	从主屏幕移除
+bubble.remove_the_icon	移除图标
+bubble.removing	正在从主屏幕移除 %s
+bubble.that_file_name_cannot_have_one	这个文件名无法制作图标。
+bubble.that_is_the_most	最多 %d 个图标。请先移除一个。
+bubble.the_icon_could_not_be_written	无法把图标写入存储卡。
+bubble.the_memory_card_is_too_full	存储卡空间不足，无法添加图标。
+bubble.this_game_was_not_found	找不到这个游戏
+bubble.vitadhoc_closes_for_a_moment	VitAdhoc 会短暂关闭，然后自动回来。
+bubble.vitadhoc_is_not_installed	未安装 VitAdhoc。请重新安装，然后再点这个图标。
+bubble.your_game_and_its_saves_stay	移除图标不会影响游戏和存档。
 cheats.6_or_8_letters_game_genie	6 或 8 个字母（Game Genie）或 AAAA:VV（RAM）。多个代码之间用 +。
 cheats.8_digits_gameshark_or_3_3	8 位数字（GameShark）或 3-3-3 位数字（Game Genie）。多个代码之间用 +。
 cheats.8_digits_space_4_digits_codebreaker	8 位数字、空格、4 位数字（CodeBreaker）或 8 位数字（GameShark、Action Replay）。多行之间用 +。
@@ -221,6 +274,7 @@ hint.sq_save_r_undo_o_back	{sq} 保存   R 撤销   {o} 返回
 hint.to_leave_hold_start_select_or	退出：按住 Start + Select，或用手指触摸此行
 hint.tri_add_a_code_select_find	{tri} 添加代码   SELECT 查找   START 搜索   {o} 返回
 hint.up_down_scroll_l_r_page	UP/DOWN 滚动   L/R 翻页   {o} 返回
+hint.x_add_o_back	{x} 添加   {o} 返回
 hint.x_add_remove_sq_rename_tri	{x} 添加/移除   {sq} 重命名   {tri} 删除   {o} 返回
 hint.x_back_o_back	{x} 返回   {o} 返回
 hint.x_change_dpad_move_change_o	{x} 更改   DPAD 移动/更改   {o} 返回
@@ -246,6 +300,7 @@ hint.x_open_and_join_o_back	{x} 打开并加入   {o} 返回
 hint.x_open_dpad_move_o_back	{x} 打开   DPAD 移动   {o} 返回
 hint.x_open_o_back_auto_fire	{x} 打开   {o} 返回      A 和 B 连发
 hint.x_rebind_sq_none_tri_default	{x} 重新绑定   {sq} 无   {tri} 默认   {o} 返回      留空 = 停用
+hint.x_remove_o_back	{x} 移除   {o} 返回
 hint.x_reset_o_back_blank_disabled	{x} 重置   {o} 返回      留空 = 停用
 hint.x_retry_missing_dpad_move_o	{x} 重试缺失项   DPAD 移动   {o} 返回
 hint.x_select_dpad_change_o_resume	{x} 选择   DPAD 更改   {o} 继续
@@ -330,7 +385,7 @@ home.settings	设置
 home.slot	存档位 %d
 home.star	星标
 home.starred	已星标
-home.start_over	重新开始
+home.start_over	标题画面
 home.step	步骤
 home.the_games_you_have_not_started	还没开始玩的游戏会显示在这里。
 home.the_games_you_play_show_up	玩过的游戏会显示在这里，最近玩的在前。
@@ -500,14 +555,21 @@ mgift.not_listening	未监听
 mgift.open_mystery_gift_in_the_game	请在游戏中打开“神秘礼物”
 mgift.this_game_has_no_wireless	此游戏没有无线功能
 mgift.waiting_for_a_gift	正在等待礼物
+notice.it_was_not_finished_please_try	没有完成。请再试一次。
 notice.please_try_again_in_a_moment	请稍后再试。
 notice.storage_is_still_busy	存储器仍在忙碌
 notice.the_file_may_be_damaged_or	文件可能已损坏，或不是此主机的游戏。
 notice.the_game_was_closed	游戏已关闭
+notice.the_home_screen_is_full	主屏幕已满。请先删除一些应用。
+notice.the_icon_could_not_be_added	无法添加图标
+notice.the_icon_could_not_be_removed	无法移除图标
+notice.the_installer_was_not_allowed	安装程序未被允许启动。
 notice.the_launch_file_could_not_be	无法写入启动文件。
 notice.the_launcher_s_path_was_used	已按原样使用启动器的路径。
+notice.the_system_said_no	系统拒绝了 (%s, 0x%08X)。
 notice.the_two_player_game_could_not	双人游戏无法开始
 notice.this_game_could_not_be_started	无法启动此游戏
+notice.turn_on_enable_unsafe_homebrew	请在 HENkaku Settings 中打开 Enable Unsafe Homebrew。
 notice.use_same_wi_fi_or_online	双人游戏请使用“同一 Wi-Fi”或“在线”。
 online.a_compressed_zip_or_7z_cannot_be	压缩的 .zip 或 .7z 无法在此检查。请把游戏解压到游戏文件夹。
 online.a_game	一个游戏
@@ -845,6 +907,7 @@ settings.account	账号
 settings.achievement_indicators	成就提示
 settings.achievements	成就
 settings.ambient_glow	氛围光
+settings.bezel_fit	画面适应边框
 settings.button_mapping	按键映射
 settings.button_test	按键测试
 settings.camera	相机
@@ -855,6 +918,7 @@ settings.controls	操作
 settings.cover_picture	封面图片
 settings.covers	封面
 settings.cpu_speed	CPU 速度
+settings.crt_curve	CRT 曲面
 settings.crt_mask	CRT 荫罩
 settings.direction	方向
 settings.display	显示
@@ -900,6 +964,7 @@ settings.help.auto_games_that_use_the_zapper	自动：使用 Zapper 的游戏会
 settings.help.auto_on_where_the_game_has	自动：游戏支持时开启。下次启动时生效。
 settings.help.auto_suits_most_fewer_frames_react	自动适合大多数情况。帧数越少反应越快，越多越流畅。
 settings.help.auto_uses_the_vita_s_fourth	自动：若可用则使用 Vita 的第四个核心。下个游戏生效。
+settings.help.bezel_fit	边框带透明窗口时，画面缩放到窗口内。
 settings.help.bigger_text_in_the_menus_of	应用和播放器菜单中的文字更大。
 settings.help.black_and_white_games_grey_or	黑白游戏：灰色，或原版 LCD 的色调。彩色游戏保持原色。
 settings.help.brighter_text_and_clearer_edges_in	应用和播放器菜单中的文字更亮、边缘更清晰。
@@ -914,6 +979,7 @@ settings.help.colours_exactly_as_the_game_sends	颜色与游戏输出完全一�
 settings.help.controller_a_zapper_game_is_played	手柄：Zapper 游戏用手柄游玩。下次启动游戏时生效。
 settings.help.copy_saves_and_states_from_the	从共享在你房间的 Vita 复制存档和即时存档。
 settings.help.cross_is_a_and_confirms_in	× 为 A，在菜单中用于确认。○ 为 B。
+settings.help.crt_curve	像显像管一样弯曲画面，四角圆润并变暗。1 最轻，10 最强。
 settings.help.dark_lines_between_the_rows_like	行与行之间的暗线，像电视一样。1 为淡，10 为浓。
 settings.help.dark_or_light_menus	深色或浅色菜单。
 settings.help.darkens_a_thin_line_under_every	在每行像素下方加一条暗细线。
@@ -945,6 +1011,7 @@ settings.help.how_large_the_game_is_drawn	游戏画面的大小。3x 为精确�
 settings.help.how_much_sunlight_the_cartridge_s	卡带的太阳光传感器感受到多少阳光。
 settings.help.how_strongly_a_turn_or_a	转动或倾斜的感应强度。
 settings.help.how_this_game_links_link_cable	此游戏的联机方式：连接线或无线适配器。
+settings.help.import_save	X：从 import/ 或其他模拟器取用存档。
 settings.help.measured_mhz	实测：%u MHz%s
 settings.help.measured_not_known	实测：未知
 settings.help.mmpx_at_twice_its_size_crisp	MMPX 放大两倍：清晰的像素画，对 Vita 负担轻。
@@ -961,7 +1028,7 @@ settings.help.off_try_this_if_the_picture	关：如果画面出现异常，请�
 settings.help.only_start_select_or_l_r	只有 Start + Select（或 L + R + Start）可打开菜单。
 settings.help.pictures_a_game_prints_are_saved	游戏打印的图片保存在 prints/。联机时关闭。
 settings.help.play_this_game_with_a_friend	与好友一起玩此游戏：一人创建，另一人加入。双方需要同一个游戏。
-settings.help.put_a_png_in_ux0_data	把 PNG 放进 ux0:data/GBAdhoc/overlays/ 即可给游戏加边框。
+settings.help.put_a_png_in_ux0_data	将边框 PNG 放入 ux0:data/GBAdhoc/overlays/，然后在此选择。
 settings.help.redraws_curves_and_diagonals_smoothly_the	平滑地重绘曲线和斜线。负担最重。
 settings.help.rest_on_a_game_in_the	在主屏幕停在某个游戏上，它最近玩过的十秒会在背景中播放。
 settings.help.restart_the_app_to_apply	。重启应用后生效
@@ -1027,14 +1094,17 @@ settings.help.x_a_copy_retroarch_can_use	X：复制一份 RetroArch 可用的存
 settings.help.x_a_picture_of_your_own	{x}：为列表中所选的游戏设置你自己的封面图片。
 settings.help.x_a_plain_sav_beside_the_game	X：在游戏旁放一个普通 .sav（mGBA、SameBoy 等）。
 settings.help.x_add_a_folder_ux0_roms	{x}：添加文件夹（ux0:ROMS/GBA），或选一个来移除。
+settings.help.x_an_icon_for_the_game_picked	{x}：在 Vita 主屏幕上为这个游戏放一个图标。
 settings.help.x_check_now_off_no_check	{x}：立即检查。关：除非你要求，否则不检查。
 settings.help.x_check_now_once_a_day	{x}：立即检查。每天会询问一次 GitHub 是否有新版 VitAdhoc。
 settings.help.x_type_a_folder_ux0_pictures	{x}：输入文件夹（ux0:pictures/VitAdhoc）。留空：screenshots/。
-settings.help.your_picture_from_overlays_over_the	将 overlays/ 中你的图片叠在游戏上（gba.png、gb.png、gbc.png 或游戏名）。
+settings.help.your_picture_from_overlays_over_the	overlays/ 中的边框覆盖在游戏上。自动使用以游戏或主机命名的 PNG。
 settings.help.your_retroachievements_org_account	你的 retroachievements.org 账号。
 settings.help.zapper_touch_the_screen_to_aim	Zapper：触摸屏幕瞄准并射击。下次启动游戏时生效。
 settings.high_contrast	高对比度
+settings.home_screen_icon	主屏幕图标
 settings.image_quality	画质
+settings.import_save	从其他模拟器导入存档
 settings.interface	界面
 settings.join_a_share	加入共享
 settings.join_online	在线加入
@@ -1067,7 +1137,7 @@ settings.save_type	存档类型
 settings.scanlines	扫描线
 settings.screen	屏幕
 settings.screen_fill	屏幕填充
-settings.screen_overlay	屏幕叠层
+settings.screen_overlay	边框
 settings.screen_size	屏幕大小
 settings.screenshot_button_combo	截图组合键
 settings.screenshot_folder	截图文件夹
@@ -1087,6 +1157,7 @@ settings.two_players	双人游戏
 settings.value.444_mhz_standard	444 MHz（标准）
 settings.value.500_mhz_fast	500 MHz（快速）
 settings.value.accurate	精确
+settings.value.added	已添加
 settings.value.all_games	全部 %s 游戏
 settings.value.as_held_at_the_start	以开始时的姿势为准
 settings.value.as_the_vita	（与 Vita 相同）
@@ -1128,6 +1199,7 @@ settings.value.marquee	大图
 settings.value.min	%d 分钟
 settings.value.most_played_first	玩得最多的在前
 settings.value.no_game	无游戏
+settings.value.none	无
 settings.value.none_shade	无（灰阶）
 settings.value.normal	正常
 settings.value.normal_pitch	，正常音调
@@ -1386,6 +1458,8 @@ toast.hardcore_mode_rewind_is_off	硬核模式：倒带已关闭
 toast.hardcore_mode_starting_from_the_save	硬核模式：将从存档开始
 toast.hardcore_mode_states_cannot_be_loaded	硬核模式：无法读取即时存档
 toast.horizontal_circle_a_cross_b	横屏：{o} = A，{x} = B
+toast.is_off_the_home_screen	%s 已从主屏幕移除
+toast.is_on_the_home_screen	%s 已在主屏幕上
 toast.joined	已加入 %s
 toast.joined_2	%s 加入了 %s
 toast.leaderboard_attempt	排行榜挑战：%s
@@ -1425,6 +1499,7 @@ toast.patched_since_it_was_left_starting	自上次离开后已打补丁：将从
 toast.pause_is_off_during_a_link	联机期间暂停已关闭
 toast.player_2_plays_on_the_touch	玩家 2 使用触摸屏游玩
 toast.press_the_same_button_again_to	再按一次同一按键可退出 RetroAchievements 账号
+toast.press_up_again_to_start_at	再按一次上键从标题画面开始，并替换“继续”的进度点
 toast.print_could_not_be_saved	无法保存打印内容
 toast.printed_saved_to_prints	已打印：保存到 prints
 toast.retroachievements	RetroAchievements：%s

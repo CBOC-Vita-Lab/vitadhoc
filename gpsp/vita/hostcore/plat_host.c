@@ -826,6 +826,7 @@ static void parse_input_file(const char *path, unsigned *cursor)
 }
 
 static const char *host_launch_param;
+static int host_relaunched;               /* --from-snes and friends */
 
 int plat_init(int argc, char **argv)
 {
@@ -843,6 +844,7 @@ int plat_init(int argc, char **argv)
       if (!strcmp(a, "--root") && v)             { opt.root = v; i++; }
       else if (!strcmp(a, "--app") && v)         { opt.app = v; i++; }
       else if (!strcmp(a, "--launch-param") && v) { host_launch_param = v; i++; }
+      else if (!strncmp(a, "--from-", 7)) host_relaunched = 1;
       else if (!strcmp(a, "--shot-dir") && v)
       {
          opt.shot_dir = v;
@@ -931,8 +933,22 @@ int plat_launch_param(char *out, size_t cap)
 }
 int plat_exec_program(const char *program, const char *arg)
 {
-   (void)program; (void)arg;
-   return -1;                 /* the twin never starts another program */
+   /* the twin never starts another program; with its name in
+    * GBADHOC_EXEC_LEAVES this one at least ends, as it does on the console */
+   const char *leaves = getenv("GBADHOC_EXEC_LEAVES");
+   if (leaves && !strcmp(leaves, program))
+   {
+      fprintf(stderr, "host: exec %s %s\n", program, arg);
+      plat_exit(0);
+   }
+   return -1;
+}
+int plat_relaunched(void) { return host_relaunched; }
+int plat_dry_run(void) { return getenv("GBADHOC_DRY_RUN") != NULL; }
+const char *plat_apps_dir(void)
+{
+   const char *d = getenv("GBADHOC_FAKE_APPS");
+   return d ? d : "";
 }
 const char *plat_app_dir(void)
 {

@@ -154,6 +154,7 @@ menu.auto_adapts_to_keep_60_fps	自動で60 fpsを保つよう調整。可能な
 menu.back	戻る
 menu.back_to_the_game	ゲームに戻る
 menu.back_to_the_game_list	ゲーム一覧に戻りますか?
+menu.bends_the_picture_like_a_crt_tube	ブラウン管のように画面を曲げ、角を丸く暗くします。1は弱く、10は強くなります。
 menu.bigger_text_in_the_menus_of	アプリとプレーヤーのメニューの文字を大きくします。
 menu.bilinear	バイリニア
 menu.brighter_text_and_clearer_edges_in	アプリとプレーヤーのメニューの文字を明るく、輪郭をはっきりさせます。
@@ -179,6 +180,7 @@ menu.controls_reset_to_the_defaults	操作を初期値に戻しました
 menu.controls_save_failed	操作を保存できませんでした: %s
 menu.could_not_change_slot_lock	スロットのロックを変更できませんでした
 menu.could_not_save_the_state_the	ステートをセーブできませんでした: ゲームの状態を取り込めませんでした
+menu.crt_curve	CRTの湾曲
 menu.crt_mask	CRTマスク
 menu.customised	カスタム
 menu.d_pad	方向キー
@@ -420,6 +422,8 @@ patch.the_patched_rom_does_not_match	パッチ後のROMがパッチのチェッ�
 patch.the_patched_rom_would_be_too	パッチ後のROMが大きすぎます
 patch.this_patch_was_made_for_a	このパッチは別のROM用に作られています
 player.a_name_for_it_you_can	名前 (空欄でも構いません)
+player.a_png_in_overlays_drawn_over	overlays/ のベゼルを重ねます。自動はゲーム名か本体名のPNGを使います。
+player.bezel	ベゼル
 player.brought_in_the_newer_retroarch_save	新しいRetroArchのセーブデータを取り込みました
 player.cancel_hint	%s: キャンセル
 player.cheat_added	チートを追加してオンにしました: %s
@@ -437,6 +441,7 @@ player.could_not_save_the_screen_settings	画面設定を保存できません�
 player.draws_each_picture_on_its_own	映像を別のスレッドで描画するため、重い映像オプションでもゲームは遅くなりません。映像に不具合が出たときはオフにしてください。
 player.european_games_run_at_50_hz	欧州のゲームは50 Hzで動きます。なめらか50 Hzは本来の速度を保ち映像を整えます: 6回に1回、2フレームを混ぜて表示します。本来の50 Hzは6フレームに1回同じフレームを再表示します。高速60 Hzは60 Hz画面と同じく20％速く動かします。
 player.fast_60_hz	高速60 Hz
+player.fit_picture_to_bezel	画面をベゼルに合わせる
 player.game_not_started_err	このゲームを起動できませんでした: %s
 player.moved_old_states	古いステート%d件を新しいスロットに移しました
 player.moved_one_old_state	古いステート%d件を新しいスロットに移しました
@@ -476,6 +481,7 @@ player.true_50_hz	本来の50 Hz
 player.two_player_game	2人プレイ
 player.unknown_error	不明なエラー
 player.video_filter	映像フィルター
+player.when_a_bezel_has_a_see	透明な窓があるベゼルでは、窓の中に画面を収めます。
 player.when_a_scene_is_too_heavy	全フレームには重すぎる場面では、1フレームおきに均等に表示します。ゲーム自体はフル速度を保ちます。
 ra.achievement	実績: %s (%u)
 ra.achievements_sent	実績を送信しました

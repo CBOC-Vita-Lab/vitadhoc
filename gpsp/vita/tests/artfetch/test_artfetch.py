@@ -61,11 +61,11 @@ def server(routes):
         thread.join()
 
 
-def compile_runner(out, sanitize=False, legacy=False):
+def compile_runner(out, sanitize=False, legacy=False, extra=()):
     cc = os.environ.get('CC', 'cc')
     flags = ['-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror',
              '-U_FORTIFY_SOURCE', '-D_FORTIFY_SOURCE=0',
-             '-I', str(VITA), '-I', str(VITA.parent / 'psp')]
+             '-I', str(VITA), '-I', str(VITA.parent / 'psp'), *extra]
     if sanitize:
         flags += ['-fsanitize=address,undefined', '-fno-omit-frame-pointer']
     if legacy:
@@ -296,6 +296,30 @@ class ArtworkWorkerTests(unittest.TestCase):
                 for folder in ['boxart', 'titles']:
                     miss = self.root / folder / '.missing.txt'
                     self.assertFalse(miss.exists() and Path(name).stem in miss.read_text())
+
+    def test_failed_cover_is_fetched_again_in_the_same_visit(self):
+        # the first answers fail (a Wi-Fi hiccup); nobody opens the list anew or moves to the game
+        names = ['Again %d.gba' % i for i in range(3)]
+        tries = {}
+
+        def flaky(path):
+            def answer():
+                tries[path] = tries.get(path, 0) + 1
+                return (500, b'failed') if tries[path] <= 2 else (200, PNG)
+            return answer
+
+        routes = {GBA + 'Named_Boxarts/' + Path(n).stem + '.png': None for n in names}
+        routes = {p: flaky(p) for p in routes}
+        whole = self.runner
+        try:
+            with tempfile.TemporaryDirectory(prefix='artfetch-again-') as out:
+                self.runner = compile_runner(Path(out), bool(os.environ.get('AF_SANITIZE')),
+                                             extra=('-DAF_COOLDOWN=300000u',))
+                stats, requests = self.run_worker(names, routes, titles=False, mode='have', timeout_ms=9000)
+        finally:
+            self.runner = whole
+        self.assertEqual((stats['have'], stats['seen']), (3, 3), (stats, requests))
+        self.assertEqual(sorted(tries.values()), [3, 3, 3], requests)
 
     def test_other_release_name_is_found_when_the_exact_name_is_missing(self):
         # a (World) cartridge whose picture the archive files under (USA); a Rev tag; only the picture's name is served

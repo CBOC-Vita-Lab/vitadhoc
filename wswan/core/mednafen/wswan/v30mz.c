@@ -1513,6 +1513,8 @@ void v30mz_set_reg(int regnum, unsigned val)
 
 void v30mz_execute(int cycles)
 {
+   int free_ops = 0;               /* opcodes in a row that took no cycles */
+
    v30mz_ICount += cycles;
 
    if(InHLT)
@@ -1532,11 +1534,21 @@ void v30mz_execute(int cycles)
 
    while(v30mz_ICount > 0) 
    {
+      const int32 before = v30mz_ICount;
 
       if(__builtin_expect(ws_irq_pending && I.IF, 0))
          WSwan_InterruptCheck();
 
       DoOP(FETCHOP);
+
+      /* CBOC-Vita: a run of opcodes that take no cycles (ie. the undefined FF /7
+       * after a corrupted stack) would keep this loop running for ever. Only a run:
+       * a HLT with a masked interrupt pending takes none in a working game too, and
+       * its timing stays as it was. */
+      if(__builtin_expect(v30mz_ICount < before, 1))
+         free_ops = 0;
+      else if(++free_ops > 16)
+         CLK(1);
    }
 
 }

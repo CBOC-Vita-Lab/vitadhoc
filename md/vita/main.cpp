@@ -48,6 +48,7 @@
 #include "picture.h"
 #include "audio_pace.h"
 #include "player.h"
+#include "pk_aout.h"
 #include "pk_i18n.h"
 #include "pk_utf8.h"
 #include "netplay.h"
@@ -68,7 +69,13 @@
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #define STBI_NO_STDIO
+/* a PNG that unpacks to more than its size says must not take the whole heap */
+#define STBI_MALLOC(n) malloc(n)
+#define STBI_FREE(p) free(p)
+#define STBI_REALLOC_SIZED(p, was, now) ((now) > (32u << 20) ? NULL : realloc(p, now))
 #include "stb_image.h"
+#include "pk_bezel_vita.h"    /* the bezel: loading, window, preview */
+#include "pk_curve_vita.h"    /* the CRT curve */
 
 extern "C" {
 unsigned int sceUserMainThreadStackSize = 1024 * 1024;
@@ -156,15 +163,35 @@ static int g_wd_draw = -1;      /* watchdog slot of md_draw when it runs on core
 static int g_wd_draw_slot = -1;
 static std::atomic<bool> g_aport_submitted(false);
 
+static void audio_volume(int port)
+{
+	int vol[2] = { SCE_AUDIO_VOLUME_0DB, SCE_AUDIO_VOLUME_0DB };
+	sceAudioOutSetVolume(port, (SceAudioOutChannelFlag) (SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH), vol);
+}
+static int audio_open_port(void)
+{
+	const int port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, g_pace.grain(), OUT_RATE, SCE_AUDIO_OUT_MODE_STEREO);
+	if (port >= 0) audio_volume(port);
+	return port;
+}
+struct VitaAout {     /* pk_aout.h */
+	int output(int port, const void *buf) { return sceAudioOutOutput(port, buf); }
+	int open() { return audio_open_port(); }
+	void release(int port) { sceAudioOutReleasePort(port); }
+	void sleep_us(unsigned us) { sceKernelDelayThread(us); }
+};
+
 static int audio_thread(SceSize, void *)
 {
 	static int16_t out[2][apace::Pacer::GRAIN_LEGACY * 2] __attribute__((aligned(64)));
 	int cur = 0;
 	uint64_t prev = 0;
+	VitaAout aout;
+	int failed = 0;
 	while (!g_quit) {
 		g_pace.render(out[cur]);
 		g_aport_submitted.store(true, std::memory_order_release);
-		sceAudioOutOutput(g_aport, out[cur]);
+		if (pk::aout_write(aout, &g_aport, &failed, out[cur])) g_aport_submitted.store(false, std::memory_order_release);
 		cur ^= 1;
 		if (g_wd_audio >= 0) g_cores->watchdog().beat(g_wd_audio);
 		const uint64_t t = sceKernelGetProcessTimeWide();
@@ -184,10 +211,8 @@ static void audio_init(bool legacy, int prio)
 	cfg.out_rate = OUT_RATE;
 	cfg.legacy = legacy;
 	g_pace.init(cfg);
-	g_aport = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, g_pace.grain(), OUT_RATE, SCE_AUDIO_OUT_MODE_STEREO);
+	g_aport = audio_open_port();
 	if (g_aport < 0) { logf_("audio open failed %08x\n", g_aport); return; }
-	int vol[2] = { SCE_AUDIO_VOLUME_0DB, SCE_AUDIO_VOLUME_0DB };
-	sceAudioOutSetVolume(g_aport, (SceAudioOutChannelFlag) (SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH), vol);
 	const pk::Slot *aslot = g_core_plan.find(pk::R_AUDIO_OUT);
 	const unsigned amask = aslot ? aslot->mask : (unsigned) SCE_KERNEL_CPU_MASK_USER_2;
 	if (aslot && aslot->on_core3) {
@@ -323,8 +348,6 @@ static GTex g_src[4];            /* the core's picture, 512x512 RGB565 */
 static GTex g_scaled[3];         /* the scaler's picture */
 static GTex g_rt, g_glowA, g_glowB;
 static std::atomic<bool> g_pic_dirty(false);
-static GTex g_bezel;
-static int g_bezel_w, g_bezel_h;
 static int g_src_i = -1;
 static int g_src_w = 320, g_src_h = 224;
 static pic_info g_src_info;               /* the geometry of the uploaded picture (the console's own, without the wide view's margin) */
@@ -371,43 +394,27 @@ static void video_init(void)
 	    (int) (g_scaled[0].t != NULL) + (int) (g_scaled[1].t != NULL) + (int) (g_scaled[2].t != NULL));
 }
 
-static bool read_whole(const char *path, std::string &out)
-{
-	FILE *f = fopen(path, "rb");
-	if (!f) return false;
-	fseek(f, 0, SEEK_END);
-	long n = ftell(f);
-	fseek(f, 0, SEEK_SET);
-	if (n <= 0 || n > 8 * 1024 * 1024) { fclose(f); return false; }
-	out.resize(n);
-	size_t got = fread(&out[0], 1, n, f);
-	fclose(f);
-	return got == (size_t) n;
-}
 
-/* Bezel / overlay PNG: overlays/<game>.png, else overlays/<console id>.png (md, sms, gg, sg). Loaded once. */
-static void bezel_load(const std::string &game, const std::string &console)
+/* The bezel (pk_bezel_vita.h): the menu's choice, else overlays/<game>.png, else overlays/<console>.png. */
+static pk::VitaBezel g_bezel;
+static unsigned g_bezel_serial;
+static void bezel_log(const char *fmt, ...)
 {
-	std::string path = std::string(APP_ROOT "/overlays/") + game + ".png", data;
-	if (!read_whole(path.c_str(), data)) {
-		path = std::string(APP_ROOT "/overlays/") + console + ".png";
-		if (!read_whole(path.c_str(), data)) return;
-	}
-	int w, h, n;
-	unsigned char *px = stbi_load_from_memory((const unsigned char *) data.data(), (int) data.size(), &w, &h, &n, 4);
-	if (!px) { logf_("overlay %s: not a PNG\n", path.c_str()); return; }
-	if (w > 2048 || h > 2048 || w < 1 || h < 1) { stbi_image_free(px); logf_("overlay too large\n"); return; }
-	memset(&g_bezel, 0, sizeof g_bezel);
-	g_bezel.t = vita2d_create_empty_texture_format(w, h, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR);
-	if (g_bezel.t) {
-		uint8_t *dst = (uint8_t *) vita2d_texture_get_datap(g_bezel.t);
-		unsigned stride = vita2d_texture_get_stride(g_bezel.t);
-		for (int y = 0; y < h; y++) memcpy(dst + (size_t) y * stride, px + (size_t) y * w * 4, (size_t) w * 4);
-		vita2d_texture_set_filters(g_bezel.t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
-		g_bezel_w = w; g_bezel_h = h;
-		logf_("overlay %s %dx%d\n", path.c_str(), w, h);
-	}
-	stbi_image_free(px);
+	char line[700];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(line, sizeof line, fmt, ap);
+	va_end(ap);
+	logf_("%s", line);
+}
+/* the menu's small picture of it, on the half of the screen the cursor is not on */
+static void bezel_preview(void)
+{
+	if (g_pl->bezel_row_selected()) g_bezel.preview(SCREEN_W - 270.0f, g_pl->menu().cursor_row_top() > 230.0f ? 28.0f : 360.0f, 250.0f);
+}
+static void bezel_load(const std::string &game, const std::string &console, bool wait)
+{
+	g_bezel.load(APP_ROOT, game, console, wait, bezel_log);
 }
 
 /* ---- the core's worker threads (md/core/thread_ops.h): the VDP line renderer ------------------------------------------------------------ */
@@ -826,6 +833,30 @@ static void rect_batch_draw(unsigned color)
 	}
 }
 
+/* The same bands bent with the CRT curve (kind 0: the lines, 1: the columns), n of them, `step` apart and `t` thick.
+ * They are kept: 480 bands are 23,000 vertices and milliseconds of the drawing core to bend. */
+struct BentBands { pkc_frame f; int n; float step, t; std::vector<pkc_cvert> v; };
+static BentBands g_bent[2];
+static void bent_bands(const pkc_frame &f, int kind, int n, float step, float t, unsigned color)
+{
+	BentBands &b = g_bent[kind];
+	if (memcmp(&b.f, &f, sizeof f) || b.n != n || b.step != step || b.t != t) {
+		size_t k = 0;
+		b.f = f; b.n = n; b.step = step; b.t = t;
+		b.v.resize((size_t) (n > 1 ? n - 1 : 0) * 6 * PKC_BAND_SEGS);
+		for (int i = 1; i < n; i++) {
+			const float at = i * step - t * 0.5f;
+			if (kind) k += (size_t) pkc_band(&f, f.x + at, f.y, f.x + at + t, f.y + f.h, 0, &b.v[k]);
+			else k += (size_t) pkc_band(&f, f.x, f.y + at, f.x + f.w, f.y + at + t, 0, &b.v[k]);
+		}
+	}
+	const size_t m = b.v.size() < 65532 ? b.v.size() : 65532;        /* vita2d's 16 bit indices */
+	vita2d_color_vertex *v = m ? (vita2d_color_vertex *) vita2d_pool_memalign((unsigned) (m * sizeof *v), sizeof *v) : NULL;
+	if (!v) return;
+	for (size_t i = 0; i < m; i++) { v[i].x = b.v[i].x; v[i].y = b.v[i].y; v[i].z = 0.5f; v[i].color = color; }
+	vita2d_draw_array(SCE_GXM_PRIMITIVE_TRIANGLES, v, m);
+}
+
 static unsigned band_alpha(int strength) { unsigned a = 20 + 19 * strength; return a > 210 ? 210 : a; }
 
 
@@ -835,6 +866,10 @@ static bool frame_draw(const pic_settings &ps, int extras, int frame_no)
 {
 	(void) frame_no;
 	if (g_pic_dirty.exchange(false)) { g_rtkey_valid = false; g_glow_serial = 0; g_glow_age = 99; }
+	/* the bezel: the menu's new choice is read on its own thread and swapped in here, outside any scene */
+	if (g_bezel_serial != g_pl->bezel_serial()) { g_bezel_serial = g_pl->bezel_serial(); bezel_load(g_pl->game_name(), g_pl->console(), false); }
+	g_bezel.poll();
+	const pk::BezelArea A = g_bezel.area();          /* the screen, or the bezel's window */
 	vita2d_pool_reset();
 	pic_rect r;                  /* in the core's own picture pixels: the layout, the scanlines, the grid, the glow */
 	pic_rect rs;                 /* the same in the pixels of the picture that is drawn (the scaler's output is g_sc_f times bigger) */
@@ -844,18 +879,20 @@ static bool frame_draw(const pic_settings &ps, int extras, int frame_no)
 	int F = 1;
 	if (src && g_have_picture && g_sc_f > 0 && g_sc_i >= 0 && g_scaled[g_sc_i].t) { img = &g_scaled[g_sc_i]; F = g_sc_f; }
 	if (src && g_have_picture) {
-		if (g_src_margin > 0) pic_geometry_wide(&ps, &g_src_info, g_src_w, g_crop_top, g_crop_bot, SCREEN_W, SCREEN_H, &r);
-		else pic_geometry(&ps, &g_src_info, g_crop_top, g_crop_bot, SCREEN_W, SCREEN_H, &r);
+		if (g_src_margin > 0) pic_geometry_wide(&ps, &g_src_info, g_src_w, g_crop_top, g_crop_bot, (int) A.w, (int) A.h, &r);
+		else pic_geometry(&ps, &g_src_info, g_crop_top, g_crop_bot, (int) A.w, (int) A.h, &r);
+		r.dx += A.x; r.dy += A.y;
 		rs = r;
 		rs.sx *= F; rs.sy *= F; rs.sw *= F; rs.sh *= F;
 	}
-	const bool bezel = g_bezel.t != NULL;
+	const bool bezel = g_bezel.active();
+	pkc_frame cf = { r.dx, r.dy, r.dw, r.dh, src && g_have_picture && extras ? ps.curve : 0 };
 	int kx = 1, ky = 1;
 	bool use_rt = false, exact = false;
 	if (src && g_have_picture) {
 		pic_prescale(&rs, &kx, &ky);
 		exact = fabsf(rs.dw - rs.sw * kx) < 0.5f && fabsf(rs.dh - rs.sh * ky) < 0.5f && kx == ky;
-		use_rt = extras && ps.quality == PIC_SHARP && !exact && g_rt.t != NULL && (kx > 1 || ky > 1);
+		use_rt = extras && ps.quality == PIC_SHARP && (!exact || cf.level > 0) && g_rt.t != NULL && (kx > 1 || ky > 1);
 	}
 
 	/* scene 1: glow, a few times a second (from the core's own picture: it is a blur) */
@@ -909,12 +946,14 @@ static bool frame_draw(const pic_settings &ps, int extras, int frame_no)
 	if (src && g_have_picture) {
 		if (use_rt) {
 			gtex_read(g_rt);
-			vita2d_draw_texture_part_scale(g_rt.t, rs.dx, rs.dy, 0, 0, (float) (rs.sw * kx), (float) (rs.sh * ky),
+			if (cf.level > 0) pkcv_part(g_rt.t, &cf, rs.dx, rs.dy, rs.dw, rs.dh, 0, 0, (float) (rs.sw * kx), (float) (rs.sh * ky));
+			else vita2d_draw_texture_part_scale(g_rt.t, rs.dx, rs.dy, 0, 0, (float) (rs.sw * kx), (float) (rs.sh * ky),
 			    rs.dw / (rs.sw * kx), rs.dh / (rs.sh * ky));
 		} else {
 			gtex_read(*img);
-			filt(img->t, (ps.quality == PIC_SHARP && exact) ? SCE_GXM_TEXTURE_FILTER_POINT : SCE_GXM_TEXTURE_FILTER_LINEAR);
-			vita2d_draw_texture_part_scale(img->t, rs.dx, rs.dy, (float) rs.sx, (float) rs.sy, (float) rs.sw, (float) rs.sh,
+			filt(img->t, (ps.quality == PIC_SHARP && exact && !cf.level) ? SCE_GXM_TEXTURE_FILTER_POINT : SCE_GXM_TEXTURE_FILTER_LINEAR);
+			if (cf.level > 0) pkcv_part(img->t, &cf, rs.dx, rs.dy, rs.dw, rs.dh, (float) rs.sx, (float) rs.sy, (float) rs.sw, (float) rs.sh);
+			else vita2d_draw_texture_part_scale(img->t, rs.dx, rs.dy, (float) rs.sx, (float) rs.sy, (float) rs.sw, (float) rs.sh,
 			    rs.dw / rs.sw, rs.dh / rs.sh);
 			filt(img->t, SCE_GXM_TEXTURE_FILTER_LINEAR);
 		}
@@ -926,23 +965,30 @@ static bool frame_draw(const pic_settings &ps, int extras, int frame_no)
 			if (th > period * 0.5f) th = period * 0.5f;
 			if (th < 1.0f) th = 1.0f;
 			unsigned col = band_alpha(ps.scan ? ps.scan : ps.grid) << 24;
-			rect_batch_begin(rows);
-			for (int i = 1; i < rows; i++) rect_batch_add(r.dx, r.dy + i * period - th * 0.5f, r.dw, th);
-			rect_batch_draw(col);
+			if (cf.level > 0) bent_bands(cf, 0, rows, period, th, col);
+			else {
+				rect_batch_begin(rows);
+				for (int i = 1; i < rows; i++) rect_batch_add(r.dx, r.dy + i * period - th * 0.5f, r.dw, th);
+				rect_batch_draw(col);
+			}
 			if (ps.grid > 0 && r.sw > 1) {
 				float cp = r.dw / r.sw;
 				float tw = cp * (0.15f + 0.02f * ps.grid);
 				if (tw < 1.0f) tw = 1.0f;
 				unsigned gcol = band_alpha(ps.grid) << 24;
-				rect_batch_begin(r.sw);
-				for (int i = 1; i < r.sw; i++) rect_batch_add(r.dx + i * cp - tw * 0.5f, r.dy, tw, r.dh);
-				rect_batch_draw(gcol);
+				if (cf.level > 0) bent_bands(cf, 1, r.sw, cp, tw, gcol);
+				else {
+					rect_batch_begin(r.sw);
+					for (int i = 1; i < r.sw; i++) rect_batch_add(r.dx + i * cp - tw * 0.5f, r.dy, tw, r.dh);
+					rect_batch_draw(gcol);
+				}
 			}
 		}
 		/* CRT mask: one quad, multiplied over the picture (pk_crt.h; prepared outside scene) */
-		if (extras && ps.crt > 0 && g_crt_gfx) g_crt.draw(g_crt_gfx, ps.crt, r.dx, r.dy, r.dw, r.dh, r.sw);
+		if (extras && ps.crt > 0 && g_crt_gfx) g_crt.draw(g_crt_gfx, ps.crt, r.dx, r.dy, r.dw, r.dh, r.sw, &cf);
+		if (cf.level > 0) pkcv_shade(&cf);
 	}
-	if (bezel) vita2d_draw_texture_scale(g_bezel.t, 0, 0, (float) SCREEN_W / g_bezel_w, (float) SCREEN_H / g_bezel_h);
+	if (bezel) g_bezel.draw();
 	return true;
 }
 
@@ -1513,6 +1559,7 @@ static bool ime_ask(const char *title, const char *initial, std::string &out)
 		g_pl->menu_prepare(g_gfx);
 		if (frame_draw(g_pl->picture(), 1, 0)) {
 			g_pl->menu_draw(g_gfx, g_text);
+			bezel_preview();
 			vita2d_end_drawing();
 			vita2d_common_dialog_update();
 			vita2d_swap_buffers();
@@ -1673,6 +1720,7 @@ static pk::MenuEvent menu_loop(int player)
 		g_pl->menu_prepare(g_gfx);
 		if (frame_draw(g_pl->picture(), 1, 0)) {
 			g_pl->menu_draw(g_gfx, g_text);
+			bezel_preview();
 			frame_finish();
 			if (first) { first = false; g_pl->menu_drawn(); }
 		} else sceDisplayWaitVblankStartCB();
@@ -1833,7 +1881,8 @@ int main(int argc, char **argv)
 		logf_("arm clock now %d MHz (asked %d%s, rc=%08x)\n", scePowerGetArmClockFrequency(), g_want_arm_mhz, sr.cpu_mhz ? " by the app" : "", clk);
 		logf_("clocks: the ARM core measures %u MHz\n", arm_mhz_measured());
 	}
-	bezel_load(g_pl->game_name(), g_pl->console());
+	bezel_load(g_pl->game_name(), g_pl->console(), true);
+	g_bezel_serial = g_pl->bezel_serial();
 	md_host_set_audio_rate(OUT_RATE);
 	audio_init(audio_legacy, audio_prio > 0 ? audio_prio : PRIO_AUDIO_DEFAULT);
 	g_pl->apply_start_mode();
@@ -1940,7 +1989,7 @@ int main(int argc, char **argv)
 			continue;
 		}
 
-		if (!g_link && g_wide) g_pl->wide_apply(SCREEN_W, SCREEN_H);
+		if (!g_link && g_wide) g_pl->wide_apply((int) g_bezel.area().w, (int) g_bezel.area().h);
 		if (g_wide && g_pl->wide_jumps() != wide_jumps_seen) {
 			/* a state loaded, a rewind, a reset: what the analysis remembers of the screen is not this game's any more */
 			wide_jumps_seen = g_pl->wide_jumps();

@@ -303,8 +303,9 @@ headsets and keyboards); ad hoc is the no-router option.
 - **Continue.** Leaving a game keeps the moment you left it (`states/<console>/<rom>.rsm`), and
   the point is renewed every two minutes of play and just after the game saves itself, so a
   Vita closed from LiveArea still continues. On the Home page **X Continue** puts the game back
-  there; **Up** (or the Start over button) plays from the battery save instead. A patch put
-  beside the game after the point was made starts it from the save.
+  there; **Up** pressed twice (the **Title screen** button) starts from the title and the battery save
+  instead, and that game then takes the Continue point over. A patch put beside the game after the
+  point was made starts it from the save.
 - **Recent.** Once something has been played, Select on the Home page goes All games >
   Starred > **Recent** (latest first). The game page says when a game was last played and for
   how long (menus and a sleeping Vita not counted).

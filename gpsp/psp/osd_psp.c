@@ -219,6 +219,58 @@ void osd_take(osd_snap *s)
 #endif
 }
 
+#ifdef VITA
+/* The bytes of `s` that fit `max`: to a blank, or to any whole character when
+ * the last blank is far back (a path, Japanese). */
+static size_t toast_break(const char *s, int max)
+{
+   char t[TOAST_LEN];
+   size_t n = 0, blank = 0, len = strlen(s);
+   while (n < len)
+   {
+      size_t k = n + 1;
+      while (k < len && ((unsigned char)s[k] & 0xC0) == 0x80)
+         k++;
+      memcpy(t, s, k);
+      t[k] = '\0';
+      if (vid_text_w(t) > max)
+         break;
+      if (s[n] == ' ')
+         blank = n;
+      n = k;
+   }
+   return n < len && s[n] != ' ' && blank > n / 2 ? blank : n;
+}
+
+/* A sentence wider than the screen (one with a path in it) ran off both edges:
+ * it takes up to three lines. */
+static void toast_lines(const char *msg, int ty, int line, int tty)
+{
+   char l[3][TOAST_LEN];
+   const int max = VID_SCR_W - 24;
+   int n, i, w, pw = 0;
+   for (n = 0; n < 3 && *msg; n++)
+   {
+      size_t k = toast_break(msg, max);
+      if (n == 2 && msg[k])
+         snprintf(l[n], sizeof(l[n]), "%.*s...", (int)toast_break(msg, max - 16), msg);
+      else
+         snprintf(l[n], sizeof(l[n]), "%.*s", (int)k, msg);
+      msg += k;
+      while (*msg == ' ')
+         msg++;
+      w = vid_text_w(l[n]);
+      if (w > pw)
+         pw = w;
+   }
+   pw += 16;
+   vid_rect((VID_SCR_W - pw) / 2, ty, pw, n * (FE_FONT_H + 2) + 6, COL_PANEL, 200);
+   vid_rect((VID_SCR_W - pw) / 2, line, pw, 2, COL_ACCENT, 255);
+   for (i = 0; i < n; i++)
+      vid_text_center(tty + i * (FE_FONT_H + 2), l[i], COL_TEXT);
+}
+#endif
+
 void osd_draw_snap(const osd_snap *s)
 {
    if (!s || !s->any)
@@ -252,9 +304,16 @@ void osd_draw_snap(const osd_snap *s)
       int tw = vid_text_w(msg);
       int px = (VID_SCR_W - tw) / 2 - 8;
       int pw = tw + 16;
-      vid_rect(px, ty, pw, th, COL_PANEL, 200);
-      vid_rect(px, line, pw, 2, COL_ACCENT, 255);
-      vid_text_center(tty, msg, COL_TEXT);
+#ifdef VITA
+      if (!slim && tw > VID_SCR_W - 24)
+         toast_lines(msg, ty, line, tty);
+      else
+#endif
+      {
+         vid_rect(px, ty, pw, th, COL_PANEL, 200);
+         vid_rect(px, line, pw, 2, COL_ACCENT, 255);
+         vid_text_center(tty, msg, COL_TEXT);
+      }
    }
 
    if (s->chip_fps[0])

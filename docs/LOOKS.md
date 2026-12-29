@@ -13,6 +13,9 @@ same way; nothing here has run on a Vita).
 | LCD ghosting | 0..10 on GBA, GB, GBC and WonderSwan | Game Gear 0..10 |
 | Scanlines | 0..10, independent of the grid | 0..10 |
 | LCD grid | 0..10, independent of the scanlines | 0..10 |
+| CRT mask | 0..10 | 0..10 |
+| CRT curve | 0..10 (0 off, default) | 0..10 (0 off, default) |
+| Custom bezels | PNGs per console and per game | the same files and choices |
 
 Defaults (improvements on, tastes off): Ambient glow 5, LCD colours "GBA screen" for the GBA
 and "GBC screen" for the GBC (the other consoles raw), LCD ghosting 0, Scanlines 0, LCD grid 0.
@@ -24,6 +27,38 @@ Scanlines became Scanlines the same way, and the filter became Sharp bilinear. T
 ambient modes became glow 5 (art or game picture) or 0 (off); the old ghosting On
 became 5. Per-game files carry over the same way. The art-only / art-else-game choice of the glow
 is no longer a menu row (it stays a config key).
+
+## CRT curve
+
+Display > **CRT curve** bends the finished picture like a tube, with rounded, darkened corners.
+The default is 0 (off): it is a matter of taste. It is drawn as a mesh of about 1,900 points for
+each layer (picture, LCD/scanline pattern, CRT mask) and a 234-point rim; there is no extra
+shader or full-screen pass. The Zapper's aim is corrected for the bend. Screenshots and
+save-state pictures stay flat. With the CRT mask on, its stripes stay straight and only the
+outline bends.
+
+## Custom bezels
+
+Copy PNGs to `ux0:data/GBAdhoc/overlays/`, then choose one under Display (in the players: Picture) >
+**Bezel**. A preview is shown in the menu. The first of these that exists
+is used:
+
+1. the choice made for the game,
+2. `<game name>.png` (the ROM's file name without its extension),
+3. the choice made for the console,
+4. `<console>.png`: `gba`, `gb`, `gbc`, `nes`, `ws`, `snes`, `md`, `sms`, `gg`, `sg` or `scd`.
+
+Choosing Off shows none. Choices are kept in `overlays/choice.ini`.
+
+Any size is scaled to 960x544. A file over 8 MB, over 4096 pixels on a side or over about
+2.4 million pixels (2048x1200; half of that at 16 bits a channel) is refused, as is a broken one;
+the log says why. It is loaded on
+its own thread. The list holds 64 files, with names up to 63 characters.
+
+**Fit picture to bezel**: if the PNG has a see-through window (alpha), the picture is sized to
+fit inside it. The window must be at least 200x140 and shut on two facing sides by solid art (a
+soft vignette or reflection is not a window). A two-screen
+link view does not use the window. To have the window match, design the PNG at 960x544.
 
 ## GBA colours default (decision)
 

@@ -312,6 +312,8 @@ menu.back	Back
 menu.back_to_the_game	Back to the game
 # context: question box
 menu.back_to_the_game_list	Back to the game list?
+# context: Settings > Display, CRT curve and bezels
+menu.bends_the_picture_like_a_crt_tube	Bends the picture like a CRT tube, with rounded dark corners. 1 is slight, 10 is strong.
 # context: on-screen text
 menu.bigger_text_in_the_menus_of	Bigger text in the menus of the app and the players.
 # context: row value
@@ -362,6 +364,8 @@ menu.controls_save_failed	Could not save the controls: %s
 menu.could_not_change_slot_lock	Could not change slot lock
 # context: toast notice
 menu.could_not_save_the_state_the	Could not save the state: the game could not be captured
+# context: Settings > Display, CRT curve and bezels
+menu.crt_curve	CRT curve
 # context: row label
 menu.crt_mask	CRT mask
 # context: row value
@@ -844,6 +848,10 @@ patch.the_patched_rom_would_be_too	The patched ROM would be too large
 patch.this_patch_was_made_for_a	This patch was made for a different ROM
 # context: on-screen text
 player.a_name_for_it_you_can	A name for it (you can leave it empty)
+# context: Settings > Display, CRT curve and bezels
+player.a_png_in_overlays_drawn_over	A bezel from overlays/ over the game. Auto takes the PNG named after the game or console.
+# context: Settings > Display, CRT curve and bezels
+player.bezel	Bezel
 # context: toast notice
 player.brought_in_the_newer_retroarch_save	Brought in the newer RetroArch save
 # context: hint at the bottom of the two-player connection screen; %s is the button (Circle or Cross)
@@ -878,6 +886,8 @@ player.draws_each_picture_on_its_own	Draws each picture on its own thread, so he
 player.european_games_run_at_50_hz	European games run at 50 Hz. Smooth 50 Hz plays them at their real speed and evens out the picture: one refresh in six shows a mix of two frames. True 50 Hz shows one frame in six again; Fast 60 Hz runs them 20 % fast, as on a 60 Hz screen.
 # context: on-screen text
 player.fast_60_hz	Fast 60 Hz
+# context: Settings > Display, CRT curve and bezels
+player.fit_picture_to_bezel	Fit picture to bezel
 # context: notice kept for the app; %s is the core's own message (English)
 player.game_not_started_err	This game could not be started: %s
 # context: toast
@@ -956,6 +966,8 @@ player.two_player_game	Two-player game
 player.unknown_error	unknown error
 # context: help line under a row
 player.video_filter	Video filter
+# context: Settings > Display, CRT curve and bezels
+player.when_a_bezel_has_a_see	A bezel with a see-through window: the picture is sized to fit inside it.
 # context: on-screen text
 player.when_a_scene_is_too_heavy	When a scene is too heavy for every frame, every second frame is shown, evenly. The game itself keeps full speed.
 # context: toast on an unlock: title and points

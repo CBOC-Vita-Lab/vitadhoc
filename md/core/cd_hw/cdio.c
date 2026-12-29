@@ -27,6 +27,8 @@
 
 #ifdef __vita__
 #include <psp2/io/fcntl.h>
+#include <psp2/kernel/threadmgr.h>
+static void io_pause(unsigned ms) { if (ms) sceKernelDelayThread(ms * 1000u); }
 static int io_open(const char *p) { return sceIoOpen(p, SCE_O_RDONLY, 0); }
 static void io_close(int fd) { sceIoClose(fd); }
 static int64_t io_size(int fd) { return (int64_t)sceIoLseek(fd, 0, SCE_SEEK_END); }
@@ -35,6 +37,7 @@ static long io_pread(int fd, void *b, size_t n, int64_t off) { return (long)sceI
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/types.h>
+static void io_pause(unsigned ms) { if (ms) usleep(ms * 1000u); }
 static int io_open(const char *p) { return open(p, O_RDONLY); }
 static void io_close(int fd) { close(fd); }
 static int64_t io_size(int fd) { off_t o = lseek(fd, 0, SEEK_END); return (int64_t)o; }
@@ -101,6 +104,7 @@ struct cdio_file {
 	int direct;                   /* no block cache: positioned reads of exactly what is asked (the file under a CHD) */
 	int pinned;                   /* the descriptor stays open (used by the helper) */
 	int detached;                 /* orphaned with its decoder: closing it touches nothing global (the helper does it) */
+	int dead;                     /* reopening did not help: no waits for it until a read works again (one reopen at once each time) */
 	cache_t c;
 };
 
@@ -150,7 +154,7 @@ static int emu_fd(cdio_file *f)
 	if (H.emu_fds >= EMU_FDS) {                 /* the budget: the descriptor of the file used least recently is closed (it is opened again when read) */
 		cdio_file *v = NULL;
 		int i;
-		for (i = 0; i < H.nfiles; i++) { cdio_file *g = H.files[i]; if (g && g->fd >= 0 && !g->pinned && (!v || g->fdused < v->fdused)) v = g; }
+		for (i = 0; i < H.nfiles; i++) { cdio_file *g = H.files[i]; if (g && !g->pinned && g->fd >= 0 && (!v || g->fdused < v->fdused)) v = g; }
 		if (v) { io_close(v->fd); v->fd = -1; H.emu_fds--; }
 	}
 	f->fd = io_open(f->path);
@@ -308,17 +312,54 @@ int cdio_close(cdio_file *f)
 
 void cdio_stream(cdio_file *f) { if (f) f->stream = 1; }
 
+/* A read that FAILED (a descriptor from before a sleep can stay dead, and answer with an error or with nothing before the end of the file): the file is
+ * opened again and the read repeated. Only the emulating thread waits, and only here: with the card there (the file opens) and the read still failing it gives
+ * up after BAD_OPENS; with the card not back yet (the file does not open: an SD2Vita takes seconds) after all of REOPEN_MS. A file that stayed bad (dead) and
+ * the helper (a pinned file) get one reopen at once and no wait: a block the helper cannot read is read by the emulating thread. */
+static const unsigned short REOPEN_MS[] = { 0, 30, 100, 300, 600, 1000, 1000 };
+#define REOPENS ((int)(sizeof REOPEN_MS / sizeof REOPEN_MS[0]))
+#define BAD_OPENS 4
+static int reopen_fd(cdio_file *f, int *tries, int *opens)
+{
+	const int most = f->pinned || f->dead ? 1 : REOPENS;
+	if (f->pinned && f->fd < 0) return -1;                /* never opened: not in the budget the emulating thread keeps */
+	while (*tries < most && *opens < BAD_OPENS) {
+		int fd;
+		io_pause(REOPEN_MS[(*tries)++]);
+		fd = io_open(f->path);
+		if (fd < 0) continue;
+		++*opens;
+		if (f->fd < 0) H.emu_fds++;
+		else if (f->fd != fd) io_close(f->fd);
+		f->fd = fd;
+		return fd;
+	}
+	return -1;
+}
+
 static size_t direct_read(cdio_file *f, int64_t off, uint8_t *dst, size_t len)
 {
 	size_t got = 0;
-	const int fd = f->pinned ? f->fd : emu_fd(f);        /* (a pinned file belongs to the helper thread: its descriptor is never closed behind its back) */
-	if (fd < 0) return 0;
+	int fd = f->pinned ? f->fd : emu_fd(f);        /* (a pinned file belongs to the helper thread: its descriptor is never closed behind its back) */
+	int tries = 0, opens = 0;
 	while (got < len) {
-		const long r = io_pread(fd, dst + got, len - got, off + (int64_t)got);
+		const int64_t pos = off + (int64_t)got;
+		long r = fd >= 0 ? io_pread(fd, dst + got, len - got, pos) : -1;
+		if (r == 0 && pos < f->size) r = -1;
+		if (r < 0 && (fd = reopen_fd(f, &tries, &opens)) >= 0) continue;
+		if (r < 0) f->dead = 1;
 		if (r <= 0) break;
+		f->dead = 0;
 		got += (size_t)r;
 	}
 	return got;
+}
+
+/* the bytes block blk of the file holds: a read that came back shorter failed, and must not stay in the cache as the end of the file */
+static size_t blk_bytes(const cdio_file *f, int64_t blk)
+{
+	const int64_t left = f->size - blk * BLK;
+	return left >= BLK ? BLK : left > 0 ? (size_t)left : 0;
 }
 
 /* ---- the cache ----------------------------------------------------------------------------------------------- */
@@ -454,7 +495,7 @@ static size_t async_read(cdio_file *f, int64_t off, uint8_t *dst, size_t len)
 				const size_t rd = direct_read(f, blk * BLK, s->data, BLK);
 				add(&H.st[2], 1); add(&H.st[4], now_us() - t0);
 				s->blk = blk; s->len = rd; s->touched = 1; s->used = ++c->tick;
-				__atomic_store_n(&s->state, SLOT_READY, __ATOMIC_RELEASE);
+				__atomic_store_n(&s->state, rd == blk_bytes(f, blk) ? SLOT_READY : SLOT_FREE, __ATOMIC_RELEASE);
 				if (boff >= rd) break;
 				{
 					size_t k = rd - boff;
@@ -495,7 +536,7 @@ static size_t sync_read(cdio_file *f, int64_t off, uint8_t *dst, size_t len)
 		if (s->state != SLOT_READY || s->blk != blk) {
 			const unsigned long t0 = f->stream ? now_us() : 0;
 			s->len = direct_read(f, blk * BLK, s->data, BLK);
-			s->blk = blk; s->state = SLOT_READY;
+			s->blk = blk; s->state = s->len == blk_bytes(f, blk) ? SLOT_READY : SLOT_FREE;
 			if (f->stream) { add(&H.st[2], 1); add(&H.st[4], now_us() - t0); }
 		} else if (f->stream) add(&H.st[1], 1);
 		if (boff >= s->len) break;
@@ -715,10 +756,22 @@ static void helper_work(cache_t *c, slot_t *s)
 		if (c->hfd >= 0) {
 			size_t got = 0;
 			const int64_t off = s->blk * BLK;
+			int tried = 0;
 			for (;;) {
 				long r;
 				if (got >= BLK) break;
 				r = io_pread(c->hfd, s->data + got, BLK - got, off + (int64_t)got);
+				if (r == 0 && off + (int64_t)got < c->file->size) r = -1;
+				if (r < 0 && !tried) {                       /* a dead descriptor: opened again, once and without a wait (see reopen_fd) */
+					const int fd = io_open(c->file->path);
+					tried = 1;
+					if (fd >= 0) {
+						const int old = c->hfd;
+						lock(); c->hfd = fd; unlock();
+						if (old != fd) io_close(old);
+						continue;
+					}
+				}
 				if (r < 0) { got = (size_t)-1; break; }
 				if (r == 0) break;
 				got += (size_t)r;

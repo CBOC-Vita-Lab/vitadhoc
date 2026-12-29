@@ -48,3 +48,6 @@ md5.c), and the tests, the standalone validator tool and the project files.
 
 Built with RC_NO_THREADS: the client is only ever called from the game's
 thread (vita/ra_vita.c delivers the server's answers there).
+
+December 2026, from develop, by hand: 1d15e5c (operand parser read past the end, src/rcheevos/operand.c),
+d4e50f2 (AddSource chains after loading progress, src/rcheevos/runtime_progress.c). Test: gpsp/tools/tests/test_rcheevos_picks.c.

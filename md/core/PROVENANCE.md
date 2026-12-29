@@ -257,6 +257,7 @@ worker, on every test ROM) and `arm_check.sh`. Edits to upstream files:
 - `fm_thread.c`: `take_over()` raises an atomic `W.want` hint checked per record in `worker_main()` so the FM worker yields its lock promptly; `wait_idle()` uses `nap()` after 16 spins.
 - `vdp_render.c`: `wide_line()` skips `wide_cache` lookups and strip writebacks for 30 frames (re-probing after priming) when hit rate remains below 10% for 8 consecutive frames (always active when `wide_cache_check` is set); `wc_*` adaptive state is reset inside `render_reset()`.
 - `cd_hw/cdio.c`: raised `IDLE_US` to `250000` (250 ms); reaps timed-out `MD_WORKER_DISC` via `cdio_reap_dead()` (`wait_end` once `H.done == 1`) in `cdio_set_ops()`/`cdio_begin()`; coalesces redundant `sem_post(H.wake)` calls with `H.wake_waiting`; fills a full 16 KB cache slot on small `.cue`/`.bin` sequential misses.
+- `cd_hw/cdio.c` (2.0.5): a read that fails, or returns nothing before the end of the file, reopens the disc file and is repeated (a descriptor from before a sleep can stay dead); only the emulating thread waits (`REOPEN_MS`), the helper reopens once per block; a block that came back short is no longer kept in the cache as the end of the file. Healthy reads are unchanged. Proof: `md/twin/cdio_reopen_test.c`.
 
 ### Cortex-A9 / NEON bit-exact renderer & Sega CD optimizations (2.0)
 

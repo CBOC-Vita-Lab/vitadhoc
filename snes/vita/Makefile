@@ -74,10 +74,13 @@ ifeq ($(NEON_MEMOPS),1)
 PK_OBJS += $(B)/pk/pk_neon_memops.o
 NEON_MEMOPS_LD := -Wl,--wrap=memcpy -Wl,--wrap=memmove -Wl,--wrap=memset
 endif
+# VitaSDK's rename() removes the destination even when the source is missing (playerkit/vita/pk_rename.c).
+RENAME_LD := -Wl,--wrap=rename
+PK_OBJS += $(B)/pk/pk_rename.o
 LINK_STAMP := $(B)/.linkflags
 $(LINK_STAMP): FORCE
 	@mkdir -p $(B)
-	@printf '%s\n' '$(STDIO_LOCK_LD) | $(NEON_MEMOPS_LD)' > $@.new
+	@printf '%s\n' '$(STDIO_LOCK_LD) | $(NEON_MEMOPS_LD) | $(RENAME_LD)' > $@.new
 	@cmp -s $@.new $@ || cp $@.new $@
 	@rm -f $@.new
 FORCE:
@@ -104,7 +107,7 @@ CHECK_WEAK = @w="$$($(NM) $(1) | awk '$$1 == "w" || $$1 == "v" { print $$2 }' | 
 	if [ -n "$$w" ]; then echo "weak undefined in $(1), not on the allowlist (snes/vita/Makefile WEAK_OK): $$w"; rm -f $(1); exit 1; fi
 
 SNES_OBJS := $(CORE_OBJS) $(RCOPY_OBJS) $(FE_OBJS) $(NP_OBJS) $(WK_OBJS) $(PK_OBJS) $(V2D_OBJS) $(SHADERS)
-LINK_ELF = $(CXX) $(CPUFLAGS) -Wl,-q -Wl,--gc-sections -Wl,-u,sceUserMainThreadStackSize -Wl,-u,_newlib_heap_size_user -Wl,-Map=$(B)/snes.map $(STDIO_LOCK_LD) $(NEON_MEMOPS_LD) -o $(B)/snes.elf $(SNES_OBJS) $(1) $(LIBS)
+LINK_ELF = $(CXX) $(CPUFLAGS) -Wl,-q -Wl,--gc-sections -Wl,-u,sceUserMainThreadStackSize -Wl,-u,_newlib_heap_size_user -Wl,-Map=$(B)/snes.map $(STDIO_LOCK_LD) $(NEON_MEMOPS_LD) $(RENAME_LD) -o $(B)/snes.elf $(SNES_OBJS) $(1) $(LIBS)
 
 # LICENCE CHECK: the player must not link the main app's Game Boy link (third-party GPL-2.0 from the GBAdhoc project):
 # not in the object list, not in the linker's map, and none of its symbols defined in the program. The build fails if one is.
@@ -206,6 +209,9 @@ $(B)/pk/pk_gfx_vita.o: $(PK)/vita/pk_gfx_vita.cpp $(wildcard $(PK)/vita/*.h) $(P
 	@mkdir -p $(B)/pk
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 $(B)/pk/pk_stdio_lock.o: $(PK)/vita/pk_stdio_lock.c
+	@mkdir -p $(B)/pk
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(B)/pk/pk_rename.o: $(PK)/vita/pk_rename.c
 	@mkdir -p $(B)/pk
 	$(CC) $(CFLAGS) -c -o $@ $<
 $(B)/pk/pk_neon_memops.o: $(PK)/vita/pk_neon_memops.c

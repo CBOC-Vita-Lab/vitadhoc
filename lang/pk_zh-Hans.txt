@@ -154,6 +154,7 @@ menu.auto_adapts_to_keep_60_fps	自动：为保持 60 帧而自适应；条件�
 menu.back	返回
 menu.back_to_the_game	返回游戏
 menu.back_to_the_game_list	返回游戏列表？
+menu.bends_the_picture_like_a_crt_tube	像显像管一样弯曲画面，四角圆润并变暗。1 最轻，10 最强。
 menu.bigger_text_in_the_menus_of	应用和播放器菜单中的文字更大。
 menu.bilinear	双线性
 menu.brighter_text_and_clearer_edges_in	应用和播放器菜单中的文字更亮、边缘更清晰。
@@ -179,6 +180,7 @@ menu.controls_reset_to_the_defaults	操作已恢复默认
 menu.controls_save_failed	无法保存操作设置：%s
 menu.could_not_change_slot_lock	无法更改存档位锁定状态
 menu.could_not_save_the_state_the	无法保存即时存档：无法截取游戏状态
+menu.crt_curve	CRT 曲面
 menu.crt_mask	CRT 荫罩
 menu.customised	已自定义
 menu.d_pad	方向键
@@ -420,6 +422,8 @@ patch.the_patched_rom_does_not_match	打补丁后的 ROM 与补丁的校验和�
 patch.the_patched_rom_would_be_too	打补丁后的 ROM 会过大
 patch.this_patch_was_made_for_a	此补丁是为另一个 ROM 制作的
 player.a_name_for_it_you_can	为它起个名字（可以留空）
+player.a_png_in_overlays_drawn_over	overlays/ 中的边框覆盖在游戏上。自动使用以游戏或主机命名的 PNG。
+player.bezel	边框
 player.brought_in_the_newer_retroarch_save	已导入较新的 RetroArch 存档
 player.cancel_hint	%s：取消
 player.cheat_added	已添加并开启金手指：%s
@@ -437,6 +441,7 @@ player.could_not_save_the_screen_settings	无法保存屏幕设置
 player.draws_each_picture_on_its_own	在独立线程中绘制每幅画面，因此复杂的画面选项不会拖慢游戏。如果画面出现异常，请关闭它。
 player.european_games_run_at_50_hz	欧洲游戏以 50 Hz 运行。平滑 50 Hz 以其真实速度运行并让画面更均匀：每六次刷新有一次显示两帧的混合。真实 50 Hz 每六帧重复显示一帧；快速 60 Hz 则像在 60 Hz 屏幕上那样快 20％。
 player.fast_60_hz	快速 60 Hz
+player.fit_picture_to_bezel	画面适应边框
 player.game_not_started_err	无法启动此游戏：%s
 player.moved_old_states	已把 %d 个旧即时存档移到新存档位
 player.moved_one_old_state	已把 %d 个旧即时存档移到新存档位
@@ -476,6 +481,7 @@ player.true_50_hz	真实 50 Hz
 player.two_player_game	双人游戏
 player.unknown_error	未知错误
 player.video_filter	画面滤镜
+player.when_a_bezel_has_a_see	边框带透明窗口时，画面缩放到窗口内。
 player.when_a_scene_is_too_heavy	当某个场景重到无法每帧都显示时，会均匀地每隔一帧显示。游戏本身保持全速。
 ra.achievement	成就：%s (%u)
 ra.achievements_sent	成就已发送

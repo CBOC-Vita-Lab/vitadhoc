@@ -38,12 +38,14 @@ UI_WEAK void ui_host_look_changed(void)
                 g_pcfg.ghost);
    vid_set_overlays(g_pcfg.scan, g_pcfg.grid);
    vid_set_crt(g_pcfg.crt);
+   vid_set_curve(g_pcfg.curve);
    vid_set_text_look(g_pcfg.text_large, g_pcfg.contrast);
    vid_ambient_strength(g_pcfg.glow);
    vid_ambient_mode(g_pcfg.glow ? g_pcfg.ambient : 0);
 }
 
 /* ---- section 2: ROM folders beside roms/ ---------------------------------- */
+UI_WEAK void        ui_host_bubble_go(void)     { }
 UI_WEAK void        app_ws_options(void)        { }
 UI_WEAK void        app_nes_options(void)       { }
 UI_WEAK void        app_steady_options(void)    { }
@@ -61,6 +63,8 @@ UI_WEAK const char *ui_host_look_label(void)    { return NULL; }
 UI_WEAK int ui_host_export_save(int dest, char *where, size_t wcap, char *note,
                                 size_t cap)
 { (void)dest; (void)where; (void)wcap; (void)note; (void)cap; return -1; }
+UI_WEAK int ui_host_import_save(char *note, size_t cap)
+{ (void)note; (void)cap; return -1; }
 UI_WEAK int         ui_host_gb_kind_get(void)   { return 0; }
 UI_WEAK int         ui_host_gb_kind_set(int k)  { (void)k; return -1; }
 UI_WEAK int         ui_host_extra_roots(void)   { return 0; }
@@ -74,8 +78,14 @@ UI_WEAK int         ui_host_cpu_fast(void) { return 1; }
 UI_WEAK void        ui_host_cpu_set(int fast) { (void)fast; }
 UI_WEAK const char *ui_host_cpu_note(void) { return ""; }
 UI_WEAK int         ui_host_overlay_on(void) { return 0; }
-UI_WEAK void        ui_host_overlay_set(int on) { (void)on; }
+UI_WEAK void        ui_host_overlay_step(int dir) { (void)dir; }
 UI_WEAK const char *ui_host_overlay_name(void) { return ""; }
+UI_WEAK const char *ui_host_overlay_choice(void) { return ""; }
+UI_WEAK int         ui_host_overlay_has_files(void) { return 0; }
+UI_WEAK void        ui_host_overlay_preview(int x, int y, int w, int h)
+{ (void)x; (void)y; (void)w; (void)h; }
+UI_WEAK int         ui_host_bezel_fit(void) { return 1; }
+UI_WEAK void        ui_host_bezel_fit_set(int on) { (void)on; }
 UI_WEAK void        ui_host_btn_read(ui_btn_state *s)
 {
    memset(s, 0, sizeof(*s));

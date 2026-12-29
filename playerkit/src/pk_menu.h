@@ -53,8 +53,9 @@ enum Caps : uint32_t {
 	CAP_CRT = 1u << 20,           /* the CRT mask row (the host draws it: pk_crt.h) */
 	CAP_RA = 1u << 21,            /* RetroAchievements list (MenuHost::list_achievements -> PAGE_RA under Settings) */
 	CAP_SHOT = 1u << 22,          /* Screenshot shortcut mappable on PAGE_MAPPING (ACT_SHOT) */
+	CAP_CURVE = 1u << 23,         /* the CRT curve row (the host bends the picture: pk_curve.h) */
 	CAP_ALL_BASIC = CAP_STATES | CAP_UNDO | CAP_RESET | CAP_SHAPE | CAP_QUALITY | CAP_SCANLINES | CAP_LCD_GRID | CAP_GLOW |
-	                CAP_PIC_PER_GAME | CAP_CONTROLS | CAP_TURBO | CAP_CRT
+	                CAP_PIC_PER_GAME | CAP_CONTROLS | CAP_TURBO | CAP_CRT | CAP_CURVE
 };
 
 /* rows whose value the host owns; ids are stable */
@@ -71,6 +72,7 @@ enum RowId {
 	ROW_UI_LANGUAGE,              /* Language: 0 Automatic, then English, Espanol, Francais, Deutsch, Italiano, Portugues (Brasil), Japanese, Simplified Chinese (pk_i18n.h LANG_*); one setting for the app and the players (display.ini language=) */
 	ROW_UI_THEME,                 /* Theme: 0 Dark, 1 Light */
 	ROW_UI_TAPMENU,               /* Tap screen for menu: 0 Off, 1 On */
+	ROW_PIC_CURVE,                /* CRT curve 0..10 (0 = Off), CAP_CURVE */
 	ROW_COUNT,
 	ROW_HOST_BASE = 1000          /* rows the host adds itself (add_host_row) have ids from here */
 };
@@ -227,6 +229,10 @@ public:
 	enum PageId { PAGE_TOP = 0, PAGE_STATES, PAGE_SETTINGS, PAGE_PICTURE, PAGE_CONTROLS, PAGE_MAPPING, PAGE_SPEED, PAGE_CHEATS, PAGE_CHEAT_SEARCH, PAGE_INTERFACE, PAGE_RA };
 	PageId page() const { return page_; }
 	int cursor() const { return cursor_; }
+	/* where the row under the cursor is on the screen (its top edge; for a picture the host draws beside it) */
+	float cursor_row_top() const;
+	/* the id of the row under the cursor, -1 when there is none */
+	int cursor_row_id() const { return open_ && cursor_ >= 0 && cursor_ < (int) rows_.size() ? rows_[(size_t) cursor_].id : -1; }
 	void goto_page(PageId p);
 	void select_slot(int slot);        /* 1..10 */
 	int selected_slot() const { return slot_; }

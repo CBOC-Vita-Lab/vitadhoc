@@ -30,6 +30,7 @@ EARLIER_RUNTIMES = [
     "8cbee9bfc7396232d3322d074e75699c19e51cfe17b8059e3288306a3a1db071",  # 2.0.1
     "62e05f0cf2a3b2099f89d689e32aaa97be42ecaba4c6bddaef2aa447aa6241aa",  # 2.0.2
     "e9b377b747c2efee1b908f226ca374a0ef92484127d085740e90b63f39501983",  # 2.0.3
+    "d4368ee6af55939927401ae2903d4089b01f453b619fb33a33f5a8813aea705e",  # 2.0.4
 ]
 
 
@@ -58,6 +59,10 @@ def main():
         runtime = sha(z.read("eboot.bin"))
         snes = sha(z.read("snes.bin")) if "snes.bin" in z.namelist() else None
         md = sha(z.read("md.bin")) if "md.bin" in z.namelist() else None
+        # the home screen icons' two programs (only in a package made with BUBBLES=1)
+        icons = [(name, label, pin, sha(z.read(name)) if name in z.namelist() else None) for name, label, pin in
+                 (("bubble.bin", "Icon installer", "BUBBLE_SHA256"),
+                  ("bubble/launcher.bin", "Icon launcher", "LAUNCHER_SHA256"))]
     package = sha(data)
 
     # Text edits, not a JSON rewrite: the file keeps its hand-made layout.
@@ -100,6 +105,11 @@ def main():
         else:
             anchor = r"^(\| SNES player \(`snes.bin`\) \| .* \|)$" if snes else r"^(\| Runtime \(`eboot.bin`\) \| .* \|)$"
             text = sub_once(text, anchor, r"\1\n" + line, "SOURCE.md md")
+    for name, label, _, digest in icons:
+        text = re.sub(r"^\| %s \(`%s`\) \| .* \|\n" % (label, re.escape(name)), "", text, flags=re.MULTILINE)
+        if digest:
+            text = sub_once(text, r"^(\| Title ID \| .* \|)$",
+                            r"| %s (`%s`) | SHA-256 `%s` |\n\1" % (label, name, digest), "SOURCE.md " + name)
     text = sub_once(text, r"GIT_VERSION=\d+\.\d+(\.\d+)?`", "GIT_VERSION=%s`" % version, "SOURCE.md build command")
     path.write_text(text)
 
@@ -120,6 +130,9 @@ def main():
         else:
             anchor = r'^(SNES_SHA256 = .*)$' if snes else r'^(RUNTIME_SHA256 = .*)$'
             text = sub_once(text, anchor, r"\1\n" + line, "md pin")
+    for name, _, pin, digest in icons:
+        text = sub_once(text, r'^%s = (?:None|"[0-9a-f]{64}")  # version .*$' % pin,
+                        "%s = %s  # version %s" % (pin, '"%s"' % digest if digest else None, version), name + " pin")
     path.write_text(text)
 
     path = ROOT / ("release-notes-%s.md" % version)

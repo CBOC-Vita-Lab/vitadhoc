@@ -5648,6 +5648,21 @@ static void fe_host_guest_fault_check(void)
    retro_reset();
 }
 
+/* The game has stopped (gpsp/stuck.c): say once what the machine looks like. */
+extern uint32_t gpsp_stuck_frame(void) __attribute__((weak));
+extern uint32_t gpsp_stuck_line(uint32_t why, uint32_t line, char *buf,
+                                uint32_t cap) __attribute__((weak));
+static void fe_host_stuck_check(void)
+{
+   char buf[480];
+   uint32_t why, i;
+   if (!gpsp_stuck_frame || !gpsp_stuck_line)
+      return;
+   why = gpsp_stuck_frame();
+   for (i = 0; why && gpsp_stuck_line(why, i, buf, sizeof(buf)); i++)
+      fe_evt("%s", buf);
+}
+
 unsigned fe_host_guest_faults(void)
 {
    return guest_faults;
@@ -8484,6 +8499,7 @@ static void run_frame(void)
 #endif
    }
    fe_host_guest_fault_check();
+   fe_host_stuck_check();
 
    if (core_t0)
    {

@@ -19,6 +19,13 @@ run `python3 tools/i18n/check_catalogues.py` afterwards.
   test stick and rear-panel labels, the rewind chip (`<< REWIND 0:12`, at most about 23 characters) and rewind
   notices, the smoothing note, "played 3 days ago / in October / 2 h 10 min" on the home screen, the empty game list
   line and the camera toasts. Keys: see `en.txt`, they carry a `# context:` line.
+- Import save (Settings > This game): `settings.import_save`, its help line and the `app.import_*` toasts. "OLDER" is in
+  capitals on purpose: the player is about to replace a newer save.
+- The save sync notes at a game's start (`app.sync_*`); the reason in brackets stays in English.
+- Home screen icons (2.0.5, all `bubble.*` keys, `settings.home_screen_icon` and its help, the last six `notice.*` about
+  icons, `toast.is_on_the_home_screen` / `is_off`): the words for the Vita's home screen (Home-Bildschirm, pantalla de
+  inicio, écran d'accueil, schermata Home, ホーム画面, tela inicial, 主屏幕) should be the ones the Vita itself uses.
+  "Enable Unsafe Homebrew" stays in English: HENkaku Settings shows it so.
 - Shortened to fit the screen (please check they still read well): the home screen's Settings hint, the in-game
   menu's Settings card and some card descriptions, the Cheats, Add a code, Button mapping, Save states and code pad
   hint lines (see the language sections).

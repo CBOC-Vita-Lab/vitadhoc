@@ -44,6 +44,12 @@ clarification and the remaining package review.
   `snes/core/PROVENANCE.md`. Our SNES frontend (`snes/frontend`, `snes/vita`,
   `snes/twin`) is MIT and vendors its own libvita2d, stb and Inter font, each
   with its notice. See [SNES: Snes9x](SNES-Snes9x.md).
+- **VitaShell (home screen icons, separate program):** TheFloW,
+  <https://github.com/TheOfficialFloW/VitaShell>, GPL-3.0-or-later
+  (`licenses/GPL-3.0.txt`). `gpsp/vita/bubble/head_bin.c` is adapted from its
+  `package_installer.c` and `resources/head.bin`, and `installer.c` follows its
+  use of ScePaf and ScePromoterUtil. Built into `bubble.bin` only, never linked
+  with the main app. Source: `gpsp/vita/bubble/`.
 - **FCEUmm (NES core):** the FCE Ultra, FCEUX and FCEUmm authors,
   <https://github.com/libretro/libretro-fceumm>, GPL-2.0-or-later
   (`licenses/FCEUmm-GPL-2.0.txt`), plus libretro-common (MIT,

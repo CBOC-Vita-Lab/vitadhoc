@@ -1,9 +1,9 @@
 {
   "name": "VitAdhoc",
-  "version": "2.0.4",
-  "date": "2026-12-02",
-  "tag": "v2.0.4",
-  "title": "VitAdhoc 2.0.4",
+  "version": "2.0.5",
+  "date": "2026-12-28",
+  "tag": "v2.0.5",
+  "title": "VitAdhoc 2.0.5",
   "assets": [
     "VitAdhoc.vpk",
     "VitAdhoc-install.zip",
@@ -12,8 +12,8 @@
   ],
   "package": {
     "path": "VitAdhoc.vpk",
-    "sha256": "e1c33161aae7ca25ebead1ab3f6c08f1a6e24d390f1eaf2a07b8ceadc10d0806",
-    "runtimeSha256": "d4368ee6af55939927401ae2903d4089b01f453b619fb33a33f5a8813aea705e"
+    "sha256": "8ea8ce99dde71d7c573eb2833ee7cb1de95f6116418aa1659d4223b29a7289f3",
+    "runtimeSha256": "25fe7c15898d273eca80e53634123990401eb33544e2a4ca738089427f133f94"
   },
   "titleId": "GBAD00001"
 }
